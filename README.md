@@ -1,0 +1,96 @@
+# Booth
+
+A photo booth for the Mac, built to replace Photo Booth. It takes photos, four-shot strips and videos from any camera,
+uses an iPhone through Continuity Camera, and keeps its shots in the Photos app.
+
+Needs macOS 26 or later.
+
+## Build and run
+
+```bash
+./scripts/build.sh
+```
+
+That builds `build/Booth.app`. To put it in `/Applications` and open it:
+
+```bash
+./scripts/build.sh --install
+```
+
+Run the tests:
+
+```bash
+xcodebuild -project Booth.xcodeproj -scheme Booth -destination 'platform=macOS' test
+```
+
+The Xcode project is generated from `project.yml` by `xcodegen generate`, and is not checked in.
+
+## What it does
+
+**Cameras.** The button at the top left names the live camera and opens the picker. Automatic uses whichever camera
+macOS prefers, so an iPhone brought close takes over and hands back when it leaves. Picking a camera yourself pins it,
+and tells macOS so other apps remember it. If a pinned camera goes away, Booth uses another one and says so, then
+returns to yours when it is back. The picker also has the microphone, Mirror, Center Stage where the camera supports
+it, and a button for the system's Video Effects panel (Portrait, Studio Light).
+
+**Three modes.** Photo takes one picture. Strip takes four and lays them on one sheet: a column (1 × 4), a row
+(4 × 1) or a grid (2 × 2), picked with the layout button that appears next to the timer. Video records with sound. Space or Return presses the shutter, and the keys 1, 2 and 3 pick Photo, Video and Strip.
+
+**Timer and flash.** The timer counts down 3, 5 or 10 seconds. The screen flash turns the whole display white for
+each photo, which lights your face in a dark room.
+
+**Effects.** The effects button swaps the filmstrip for a shelf of 24 effects, each a small live picture. The one
+you pick is applied to the preview, to photos and to recorded video.
+
+**Photos sync.** With Photos connected, Booth saves each shot into a Booth album in your Photos library, and the
+filmstrip is that album. There is one copy of each shot. Favorite, edit or delete a shot in either app and the other
+one follows. A deleted shot goes to Recently Deleted in Photos. Without Photos, shots are files in
+`~/Pictures/Booth`, and deleting moves the file to the Trash. If Photos is connected later, the Photos button offers
+to move those files into the album.
+
+**Looking at shots.** Click a shot in the filmstrip to see it large. The toolbar then has Favorite, Share, Show in
+Photos and Delete. The arrow keys step through shots, and Escape or the shutter goes back to the camera. While a shot
+is open the filmstrip keeps it in the middle, so with more shots than fit, its neighbors on both sides stay in view.
+Shots can be dragged out of the filmstrip into other apps.
+
+## How photos are taken
+
+A photo is the frame the preview is showing, with the same mirroring and effect. The shot is exactly what you saw.
+
+An iPhone used as a Continuity Camera gives a Mac app a live picture of 1920×1080 in the format Booth uses, and
+stills of that same size. Those stills add no detail, and they come back framed differently from the preview: about
+5% more height, squeezed into the same size. So Booth does not use them.
+
+Some cameras offer a still larger than their live picture. With "Larger stills when the camera has them" on in
+Settings, Booth takes that still instead and applies the same mirroring and effect to it. It keeps to the preview
+frame while Center Stage, Portrait or Studio Light is on, so the shot shows the effect you saw.
+
+Booth logs the sizes it sees and which of the two it saved:
+
+```bash
+/usr/bin/log show --last 10m --info --predicate 'subsystem == "com.pats.booth"'
+```
+
+## Layout of the code
+
+| Folder | What is in it |
+| --- | --- |
+| `Booth/App` | The app, its menus, and `AppModel`, which runs the countdown and each kind of capture. |
+| `Booth/Camera` | `CameraModel` (which cameras exist, which is live), `CaptureEngine` (the capture session, stills, recording), `FrameSurface` (the Metal preview). |
+| `Booth/Core` | Effects, the strip layout and file naming. No camera or UI, and covered by the tests. |
+| `Booth/Library` | `Library`, which keeps shots in the Photos album or in the folder. |
+| `Booth/UI` | The SwiftUI views. |
+
+Every frame goes through one path: the camera hands it to `CaptureEngine`, which mirrors it, applies the effect, and
+puts it in `FrameHub`. The preview, the blurred backdrop, the effect thumbnails and the movie recorder all read from
+there.
+
+## Demo mode
+
+```bash
+open build/Booth.app --args --demo
+```
+
+This runs Booth with a made-up moving picture and a made-up camera list. It asks for no permissions, keeps its
+settings apart, and saves to a temporary folder (or to the folder named in `BOOTH_DEMO_FOLDER`). It is for looking at
+the interface.

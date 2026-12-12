@@ -1,0 +1,169 @@
+import SwiftUI
+
+@main
+struct BoothApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        Window("Booth", id: "main") {
+            RootView()
+                .environment(model)
+                .frame(minWidth: 760, minHeight: 580)
+                .preferredColorScheme(.dark)
+                .task { await model.start() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    Task { await model.becameActive() }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    model.shutDown()
+                }
+        }
+        .defaultSize(width: 1040, height: 800)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .commands { BoothCommands(model: model) }
+
+        Settings {
+            SettingsView()
+                .environment(model)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Keeps a quit from stalling.
+    ///
+    /// Dragging a shot out of the strip leaves a promise of its file on the drag pasteboard. When the app quits,
+    /// AppKit asks for every promised file and waits for it. For a shot kept in Photos that wait ran for minutes,
+    /// with the app still open. Nothing can be dropped after a quit, so the promise is dropped before AppKit asks.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let drag = NSPasteboard(name: .drag)
+        if drag.types?.contains(where: { $0.rawValue == "com.apple.pasteboard.promised-file-content-type" }) == true {
+            drag.clearContents()
+        }
+        // A backstop for any other wait on the way out, such as a promised copy made from the share sheet.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { _exit(0) }
+        return .terminateNow
+    }
+}
+
+/// The menu bar: everything the window can do, with keys for the things done often.
+struct BoothCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {}
+
+        CommandMenu("Capture") {
+            Button(shutterTitle) { model.shutter() }
+                .keyboardShortcut(.return, modifiers: [])
+            // The key shown here is for reading only. The window catches Escape itself (see KeyCatcher).
+            Button("Back") { model.escape() }
+                .keyboardShortcut(.escape, modifiers: [])
+
+            Divider()
+
+            // 1, 2 and 3. The window catches these keys itself when it is in front (see KeyCatcher).
+            ForEach(AppModel.Mode.allCases) { mode in
+                Toggle(mode.title, isOn: Binding(get: { model.mode == mode }, set: { if $0 { model.switchMode(to: mode) } }))
+                    .keyboardShortcut(KeyEquivalent(mode.key), modifiers: [])
+            }
+
+            Divider()
+
+            Picker("Timer", selection: Binding(get: { model.timerSeconds }, set: { model.timerSeconds = $0 })) {
+                ForEach(AppModel.timerChoices, id: \.self) { seconds in
+                    Text(seconds == 0 ? "Off" : "\(seconds) Seconds").tag(seconds)
+                }
+            }
+
+            Picker("Strip Layout", selection: Binding(get: { model.stripLayout }, set: { model.stripLayout = $0 })) {
+                ForEach(StripLayout.allCases) { layout in
+                    Text("\(layout.name)   \(layout.dimensions)").tag(layout)
+                }
+            }
+
+            Toggle("Screen Flash", isOn: Binding(get: { model.flashEnabled }, set: { model.flashEnabled = $0 }))
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+        }
+
+        CommandMenu("Camera") {
+            Picker("Camera", selection: Binding(get: { model.camera.choice }, set: { model.camera.choice = $0 })) {
+                Text("Automatic").tag(CameraChoice.automatic)
+                ForEach(model.camera.cameras) { camera in
+                    Text(camera.name).tag(CameraChoice.device(camera.id))
+                }
+            }
+            .pickerStyle(.inline)
+
+            Toggle("Mirror", isOn: Binding(get: { model.camera.isMirrored }, set: { model.camera.isMirrored = $0 }))
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button("Video Effects…") { model.camera.showSystemEffectsPanel() }
+
+            Divider()
+
+            Button(model.shelf == .effects ? "Hide Effects" : "Show Effects") {
+                withAnimation(.smooth(duration: 0.35)) {
+                    model.shelf = model.shelf == .effects ? .filmstrip : .effects
+                }
+            }
+            .keyboardShortcut("e", modifiers: .command)
+        }
+
+        CommandMenu("Shots") {
+            Button("Newer Shot") { model.step(-1) }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+            Button("Older Shot") { model.step(1) }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+
+            Divider()
+
+            // These act on the shot being looked at, and do nothing when the live preview is showing.
+            Button("Favorite") {
+                if let item = model.selectedItem, item.isInPhotos { model.toggleFavorite(item) }
+            }
+            .keyboardShortcut(".", modifiers: [])
+
+            Button("Copy") {
+                if let item = model.selectedItem { model.copy(item) }
+            }
+            .keyboardShortcut("c", modifiers: .command)
+
+            Button("Show in Photos or Finder") {
+                if let item = model.selectedItem { model.reveal(item) }
+            }
+            .keyboardShortcut("r", modifiers: .command)
+
+            // Photos asks before it deletes; a file goes straight to the Trash.
+            Button(model.library.storage == .photos ? "Delete…" : "Move to Trash") {
+                if let item = model.selectedItem { model.delete(item) }
+            }
+            .keyboardShortcut(.delete, modifiers: [])
+
+            Divider()
+
+            Button("Open Booth Album in Photos") {
+                PhotosBridge.openAlbum(identifier: model.library.albumIdentifier)
+            }
+        }
+    }
+
+    private var shutterTitle: String {
+        if model.isViewing { return "Back to Camera" }
+        switch model.phase {
+        case .recording: return "Stop Recording"
+        case .countdown: return "Cancel Countdown"
+        default:
+            switch model.mode {
+            case .photo: return "Take Photo"
+            case .strip: return "Take Four Shots"
+            case .video: return "Record Video"
+            }
+        }
+    }
+}

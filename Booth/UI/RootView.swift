@@ -1,0 +1,189 @@
+import SwiftUI
+
+/// The window: the picture in the middle, a live blurred copy of it behind everything, and glass controls on top.
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showingCameraPicker = false
+    @State private var showingSync = false
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                StageView()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 16)
+                DockView()
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let toast = model.toast {
+                ToastView(toast: toast)
+                    .padding(.top, 10)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .id(toast.id)
+            }
+        }
+        // Escape is caught here, in the window. A menu command with Escape as its key never fires.
+        // 1, 2 and 3 pick the mode, in the order of the mode switch.
+        .background(KeyCatcher { key in
+            if key.code == KeyCode.escape { return model.escape() }
+            // Space is a second shutter key. With Full Keyboard Access on, Space belongs to the control
+            // that has the keyboard focus, so it is left alone.
+            if key.code == KeyCode.space, !NSApp.isFullKeyboardAccessEnabled {
+                model.space()
+                return true
+            }
+            if let mode = AppModel.Mode.allCases.first(where: { String($0.key) == key.characters }) {
+                model.switchMode(to: mode)
+                return true
+            }
+            return false
+        })
+        .toolbar { toolbar }
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button {
+                showingCameraPicker.toggle()
+            } label: {
+                CameraPickerLabel()
+            }
+            .help("Choose a camera")
+            .popover(isPresented: $showingCameraPicker, arrowEdge: .bottom) {
+                CameraPicker()
+                    .environment(model)
+            }
+        }
+
+        ToolbarSpacer(.flexible)
+
+        if let item = model.selectedItem {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if item.isInPhotos {
+                    Button {
+                        model.toggleFavorite(item)
+                    } label: {
+                        Label("Favorite", systemImage: item.isFavorite ? "heart.fill" : "heart")
+                    }
+                    .help(item.isFavorite ? "Remove from Favorites" : "Favorite. It shows in Photos too.")
+                }
+
+                ShareLink(item: ShotFile(item: item, library: model.library), preview: SharePreview(item.kind == .video ? "Video" : "Photo")) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .help("Share")
+
+                Button {
+                    model.reveal(item)
+                } label: {
+                    Label(item.isInPhotos ? "Show in Photos" : "Show in Finder", systemImage: item.isInPhotos ? "photo.on.rectangle.angled" : "folder")
+                }
+                .help(item.isInPhotos ? "Show in Photos" : "Show in Finder")
+
+                Button {
+                    model.delete(item)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .help(item.isInPhotos ? "Delete. Photos keeps it in Recently Deleted." : "Move to the Trash")
+            }
+
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                showingSync.toggle()
+            } label: {
+                Label("Photos", systemImage: syncSymbol)
+            }
+            .help(syncHelp)
+            .popover(isPresented: $showingSync, arrowEdge: .bottom) {
+                SyncPanel()
+                    .environment(model)
+            }
+        }
+    }
+
+    private var syncSymbol: String {
+        model.library.storage == .photos ? "photo.badge.checkmark" : "photo.badge.exclamationmark"
+    }
+
+    private var syncHelp: String {
+        model.library.storage == .photos ? "Shots are kept in Photos" : "Shots are kept in Pictures › Booth"
+    }
+}
+
+/// What sits behind the glass: a dark warm gradient, then the camera feed or the shot being viewed, blurred.
+struct Backdrop: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ZStack {
+            MeshGradient(
+                width: 3,
+                height: 3,
+                points: [
+                    [0, 0], [0.5, 0], [1, 0],
+                    [0, 0.5], [0.55, 0.45], [1, 0.5],
+                    [0, 1], [0.5, 1], [1, 1],
+                ],
+                colors: [
+                    Color(red: 0.16, green: 0.05, blue: 0.10), Color(red: 0.34, green: 0.08, blue: 0.14), Color(red: 0.10, green: 0.05, blue: 0.16),
+                    Color(red: 0.24, green: 0.06, blue: 0.20), Color(red: 0.52, green: 0.14, blue: 0.24), Color(red: 0.14, green: 0.08, blue: 0.26),
+                    Color(red: 0.06, green: 0.04, blue: 0.10), Color(red: 0.22, green: 0.07, blue: 0.14), Color(red: 0.07, green: 0.04, blue: 0.10),
+                ]
+            )
+
+            FrameSurface(hub: model.camera.engine.hub, role: .backdrop, isActive: !model.isViewing)
+                .opacity(model.camera.hasFrames && !model.isViewing ? 1 : 0)
+
+            if let item = model.selectedItem {
+                ShotBackdrop(item: item)
+                    .id(item.id)
+                    .transition(.opacity)
+            }
+
+            // Keeps the controls readable whatever the picture is doing.
+            Color.black.opacity(0.32)
+        }
+        .animation(.smooth(duration: 0.5), value: model.camera.hasFrames)
+        .animation(.smooth(duration: 0.4), value: model.selectedID)
+    }
+}
+
+/// The shot being viewed, blown up and blurred to fill the window.
+private struct ShotBackdrop: View {
+    @Environment(AppModel.self) private var model
+    let item: LibraryItem
+    @State private var image: NSImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .blur(radius: 60, opaque: true)
+                        .saturation(1.4)
+                        .clipped()
+                }
+            }
+        }
+        .task(id: item.cacheKey) {
+            image = await model.library.thumbnail(for: item, size: Metrics.thumbnailPixels)
+        }
+    }
+}

@@ -1,0 +1,80 @@
+{
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "03-Glint.svg",
+          "name": "03-Glint",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "02-Lens.svg",
+          "name": "02-Lens",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.15
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "01-Ring.svg",
+          "name": "01-Ring",
+          "glass": true,
+          "opacity": 0.9
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.45
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:1.00000,0.45098,0.36078,1.00000",
+          "srgb:0.83922,0.11765,0.36863,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.45098,0.10196,0.17255,1.00000",
+          "srgb:0.16078,0.03137,0.09020,1.00000"
+        ]
+      }
+    }
+  ]
+}
