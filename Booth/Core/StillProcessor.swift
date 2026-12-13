@@ -47,17 +47,25 @@ enum StillProcessor {
         return finish(image, properties: uprightProperties(image.properties), mirrored: mirrored, effect: effect, ratio: ratio, zoom: zoom)
     }
 
-    /// A camera still used in place of the live frame, and what became of it, for the log.
+    /// A camera still used in place of the live frame, and what became of it.
     struct MatchedStill {
         /// The finished shot, or nil if the live frame should be used.
         var image: CIImage?
+        /// The size of the part used, before the shape is cut. Nil if none was used.
+        var whole: CGSize?
+        /// False if the still was compared with the live picture and showed something else.
+        var matched: Bool?
+        /// What happened, for the log.
         var note: String
     }
 
     /// Decodes the camera's own still and cuts it to the part that shows what `reference`, the camera's whole
     /// live picture at the press, showed (see `StillMatch`). Then it is finished as the preview was. The image is
-    /// nil if the still could not be read, shows something else, or would come out no larger than the live
-    /// picture: then the live frame is the better shot.
+    /// nil if the still could not be read or shows something else: then the live frame is the shot.
+    ///
+    /// The part is used even when it is no larger than the live picture, as when the camera zoomed: a photo is
+    /// cleaner than a frame of compressed video. And it is never enlarged. A camera that zoomed its still by
+    /// enlarging the middle (`lensZoom` past 1) has its part shrunk back to the detail it holds.
     static func matchedImage(fromPhotoData data: Data, reference: CIImage, lensZoom: CGFloat, mirrored: Bool,
                              effect: Effect, ratio: ShotRatio, zoom: CGFloat, context: CIContext) -> MatchedStill {
         guard var still = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
@@ -72,11 +80,7 @@ enum StillProcessor {
         let rect = match.rect.integral.intersection(still.extent)
         let found = "still \(stillSize), live picture found at \(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height)), score \(String(format: "%.2f", match.score))"
         guard match.score >= StillMatch.minimumScore else {
-            return MatchedStill(image: nil, note: "\(found): too unlike the live picture")
-        }
-        let livePixels = reference.extent.width * reference.extent.height
-        guard rect.width * rect.height > livePixels * 1.1 else {
-            return MatchedStill(image: nil, note: "\(found): no larger than the live picture")
+            return MatchedStill(image: nil, matched: false, note: "\(found): too unlike the live picture")
         }
         var piece = still.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
         // A still squeezed to another height than the video is brought back to the live picture's shape.
@@ -90,9 +94,21 @@ enum StillProcessor {
                 .cropped(to: CGRect(origin: .zero, size: size))
             note += ", height changed to \(Int(size.height))"
         }
+        // A part nearly the whole still, when the camera's video was zoomed, means the camera zoomed the still
+        // too, by enlarging its middle. Its real detail is the zoom smaller.
+        if lensZoom > 1.05, rect.width > still.extent.width / lensZoom.squareRoot() {
+            let scale = 1 / lensZoom
+            let detail = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+            piece = piece
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: detail.height / size.height,
+                                                                        kCIInputAspectRatioKey: (detail.width / size.width) / (detail.height / size.height)])
+                .cropped(to: CGRect(origin: .zero, size: detail))
+            size = detail
+            note += ", enlarged by the camera, shrunk to its detail, \(Int(size.width))x\(Int(size.height))"
+        }
         let properties = ShotRatio.properties(metadata, resizedTo: size)
         let image = finish(piece, properties: properties, mirrored: mirrored, effect: effect, ratio: ratio, zoom: zoom)
-        return MatchedStill(image: image, note: note)
+        return MatchedStill(image: image, whole: size, matched: true, note: note)
     }
 
     /// Cuts an upright still to the shape, zooms it, mirrors it and applies the effect as the preview did.

@@ -60,6 +60,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var ratio: ShotRatio = .full
     private var zoom: CGFloat = 1
     private var largerStills = false
+    private var largestStill: CGSize = .zero
+    /// True while the camera is an iPhone whose full-size photos are wanted.
+    private var phoneStillsWanted = false
     /// True while the camera is an iPhone and its full-size photos are turned on.
     private var phoneStillsOn = false
     /// What each iPhone's full-size photo turned out to be: true if it was larger than the live picture, false if
@@ -75,6 +78,26 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         return largerStills || asksPhoneForFullSize
+    }
+
+    /// What larger photo the camera offers, for the size label.
+    enum FullSizeOffer: Equatable {
+        /// None: the camera's photos are the size of its live picture.
+        case none
+        /// The camera lists a larger photo, of this size.
+        case listed(CGSize)
+        /// An iPhone's full-size photo is asked for with every photo.
+        case phone
+        /// An iPhone could have given full-size photos, but refused the switch or sent one no larger than video.
+        case phoneRefused
+    }
+
+    var fullSizeOffer: FullSizeOffer {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if phoneStillsOn { return asksPhoneForFullSize ? .phone : .phoneRefused }
+        if phoneStillsWanted { return .phoneRefused }
+        return largerStills ? .listed(largestStill) : .none
     }
 
     /// Read with `stateLock` held.
@@ -214,6 +237,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
             stateLock.lock()
             largerStills = larger
+            largestStill = CGSize(width: Int(chosen.width), height: Int(chosen.height))
+            phoneStillsWanted = wantsPhone
             phoneStillsOn = phoneOn
             cameraID = device.uniqueID
             livePixels = Int(video.width) * Int(video.height)
@@ -224,6 +249,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
         } else {
             stateLock.lock()
+            largerStills = false
+            phoneStillsWanted = false
             phoneStillsOn = false
             cameraID = nil
             stateLock.unlock()

@@ -862,7 +862,7 @@ final class StillMatchTests: XCTestCase {
         XCTAssertLessThan(match.score, StillMatch.minimumScore)
     }
 
-    func testAMatchedStillIsUsedOnlyWhenItIsLarger() throws {
+    func testAMatchedStillIsUsedAtAnySize() throws {
         let still = scene(width: 2400, height: 1800)
         let encoded = try XCTUnwrap(StillProcessor.encode(still, context: context))
         let shown = CGRect(x: 0, y: 225, width: 2400, height: 1350)
@@ -872,12 +872,36 @@ final class StillMatchTests: XCTestCase {
         let image = try XCTUnwrap(used.image, used.note)
         XCTAssertEqual(image.extent.width, 2400, accuracy: 2400 * 0.06)
         XCTAssertEqual(image.extent.width / image.extent.height, 16.0 / 9, accuracy: 0.03)
+        XCTAssertEqual(used.whole?.width ?? 0, image.extent.width, accuracy: 1)
 
-        // A live picture as large as the matched part: the frame is as good, so the still is not used.
+        // A live picture as large as the matched part: the photo is still the shot, being cleaner than video.
         let large = video(of: still, rect: shown, size: CGSize(width: 2400, height: 1350))
-        let unused = StillProcessor.matchedImage(fromPhotoData: encoded.data, reference: large, lensZoom: 1, mirrored: false,
-                                                 effect: .none, ratio: .full, zoom: 1, context: context)
-        XCTAssertNil(unused.image, unused.note)
+        let same = StillProcessor.matchedImage(fromPhotoData: encoded.data, reference: large, lensZoom: 1, mirrored: false,
+                                               effect: .none, ratio: .full, zoom: 1, context: context)
+        XCTAssertNotNil(same.image, same.note)
+    }
+
+    func testAStillTheCameraEnlargedIsShrunkToItsDetail() throws {
+        // The camera zoomed twice: its video and its photo both show the middle half, the photo enlarged to
+        // full size. Saved, it has the size of the detail it holds, half the width.
+        let scene = scene(width: 2400, height: 1350)
+        let middle = CGRect(x: 600, y: 337.5, width: 1200, height: 675)
+        let enlarged = video(of: scene, rect: middle, size: CGSize(width: 2400, height: 1350))
+        let frame = video(of: scene, rect: middle, size: CGSize(width: 960, height: 540))
+        let encoded = try XCTUnwrap(StillProcessor.encode(enlarged, context: context))
+        let used = StillProcessor.matchedImage(fromPhotoData: encoded.data, reference: frame, lensZoom: 2, mirrored: false,
+                                               effect: .none, ratio: .full, zoom: 1, context: context)
+        let image = try XCTUnwrap(used.image, used.note)
+        XCTAssertEqual(image.extent.width, 1200, accuracy: 1200 * 0.06, used.note)
+        XCTAssertEqual(image.extent.width / image.extent.height, 16.0 / 9, accuracy: 0.03)
+
+        // The same photo taken without the zoom: the middle half is cut out, already at its detail.
+        let whole = scene
+        let unzoomed = try XCTUnwrap(StillProcessor.encode(whole, context: context))
+        let cut = StillProcessor.matchedImage(fromPhotoData: unzoomed.data, reference: frame, lensZoom: 2, mirrored: false,
+                                              effect: .none, ratio: .full, zoom: 1, context: context)
+        let cutImage = try XCTUnwrap(cut.image, cut.note)
+        XCTAssertEqual(cutImage.extent.width, 1200, accuracy: 1200 * 0.06, cut.note)
     }
 
     func testGreyLevelsStartAtTheTopRow() throws {
@@ -894,5 +918,82 @@ final class StillMatchTests: XCTestCase {
         XCTAssertEqual(CGRect(x: -10, y: 95, width: 20, height: 20).moved(inside: outer), CGRect(x: 0, y: 80, width: 20, height: 20))
         XCTAssertNil(CGRect(x: 0, y: 0, width: 120, height: 20).moved(inside: outer))
         XCTAssertEqual(CGRect.centred(aspect: 16.0 / 9, in: CGRect(x: 0, y: 0, width: 160, height: 120)), CGRect(x: 0, y: 15, width: 160, height: 90))
+    }
+}
+
+final class ShotSizesTests: XCTestCase {
+    private let live = CGSize(width: 1920, height: 1080)
+    private let phone = CGSize(width: 3972, height: 2234)
+
+    func testAnIPhonePhotoAtOneTimes() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .on(whole: phone, known: true))
+        XCTAssertEqual(sizes.live, live)
+        XCTAssertEqual(sizes.shot, phone)
+        XCTAssertTrue(sizes.fromCamera)
+        XCTAssertEqual(sizes.liveText, "Live 2.1 MP")
+        XCTAssertEqual(sizes.shotText, "Photo 8.9 MP")
+        XCTAssertNil(sizes.reason)
+    }
+
+    func testZoomingTwiceKeepsAQuarterOfTheDetail() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, lensZoom: 2, fullSize: .on(whole: phone, known: true))
+        XCTAssertEqual(sizes.shot, CGSize(width: 1986, height: 1117))
+        XCTAssertEqual(sizes.shotText, "Photo 2.2 MP")
+        XCTAssertTrue(sizes.help.contains("2 times narrower"), sizes.help)
+        let three = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, lensZoom: 3, fullSize: .on(whole: phone, known: true))
+        XCTAssertEqual(three.shotText, "Photo 1.0 MP")
+    }
+
+    func testTheShapeIsCutFromThePhoto() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .square, fullSize: .on(whole: phone, known: true))
+        XCTAssertEqual(sizes.live, CGSize(width: 1080, height: 1080))
+        XCTAssertEqual(sizes.shot.height, 2234, accuracy: 2)
+        XCTAssertEqual(sizes.shot.width, sizes.shot.height, accuracy: 2)
+    }
+
+    func testPortraitMakesThePhotoAFrame() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .off("Portrait is on"))
+        XCTAssertEqual(sizes.shot, live)
+        XCTAssertFalse(sizes.fromCamera)
+        XCTAssertEqual(sizes.reason, "Portrait is on")
+        XCTAssertTrue(sizes.help.contains("because Portrait is on"), sizes.help)
+    }
+
+    func testACameraWithNoFullSizePhotoGivesNoReason() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .off(nil))
+        XCTAssertEqual(sizes.shotText, "Photo 2.1 MP")
+        XCTAssertNil(sizes.reason)
+    }
+
+    func testBurstsStripsAndVideosUseTheLiveVideo() {
+        let burst = ShotSizes(kind: .burst(3), liveWhole: live, ratio: .full, fullSize: .on(whole: phone, known: true))
+        XCTAssertEqual(burst.shot, live)
+        XCTAssertEqual(burst.shotText, "Burst 2.1 MP each")
+        XCTAssertEqual(burst.reason, "bursts use the live video")
+
+        let video = ShotSizes(kind: .video, liveWhole: live, ratio: .full, fullSize: .on(whole: phone, known: true))
+        XCTAssertEqual(video.shotText, "Video 1920×1080")
+
+        let strip = ShotSizes(kind: .strip, liveWhole: live, ratio: .full, fullSize: .on(whole: phone, known: true), stripLayout: .grid)
+        XCTAssertEqual(strip.shot, StillProcessor.sheetSize(layout: .grid, shotAspect: 16.0 / 9))
+        XCTAssertFalse(strip.fromCamera)
+    }
+
+    func testBeforeTheFirstPhotoTheSizeIsAGuess() {
+        XCTAssertEqual(ShotSizes.phoneEstimate(liveAspect: 16.0 / 9), phone)
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .on(whole: ShotSizes.phoneEstimate(liveAspect: 16.0 / 9), known: false))
+        XCTAssertEqual(sizes.shotText, "Photo about 8.9 MP")
+        XCTAssertTrue(sizes.isEstimate)
+    }
+
+    func testBoothsOwnZoomIsNoted() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, enlargement: 2, fullSize: .off(nil))
+        XCTAssertEqual(sizes.note, "enlarged 2× by Booth")
+        XCTAssertEqual(ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .off("Portrait is on")).note, "Portrait is on")
+    }
+
+    func testMegapixels() {
+        XCTAssertEqual(ShotSizes.megapixels(CGSize(width: 4032, height: 3024)), "12 MP")
+        XCTAssertEqual(ShotSizes.megapixels(CGSize(width: 1344, height: 756)), "1.0 MP")
     }
 }

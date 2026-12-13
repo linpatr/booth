@@ -92,6 +92,17 @@ final class AppModel {
         }
     }
 
+    /// Whether the label with the live picture's size and the next shot's size is shown on the stage.
+    var showsSizes: Bool {
+        didSet { defaults.set(showsSizes, forKey: Keys.showsSizes) }
+    }
+
+    /// What each camera's full-size photos turned out to be, by camera and lens: the size of the lens's whole
+    /// picture as a photo, "1234x567", or "none" if the photo did not show the preview's picture.
+    private var fullSizeResults: [String: String] {
+        didSet { defaults.set(fullSizeResults, forKey: Keys.fullSizeResults) }
+    }
+
     /// How many photos one press takes in Photo mode. More than one is a burst (see `Burst`).
     var burstCount: Int {
         didSet { defaults.set(burstCount, forKey: Keys.burst) }
@@ -172,6 +183,8 @@ final class AppModel {
         static let stripLayout = "stripLayout"
         static let sounds = "sounds"
         static let gridRowHeight = "gridRowHeight"
+        static let showsSizes = "showsSizes"
+        static let fullSizeResults = "fullSizePhotos"
     }
 
     init() {
@@ -194,6 +207,8 @@ final class AppModel {
         timerSeconds = defaults.object(forKey: Keys.timer) as? Int ?? 3
         flashEnabled = defaults.object(forKey: Keys.flash) as? Bool ?? true
         highResolutionStills = defaults.object(forKey: Keys.highResolution) as? Bool ?? true
+        showsSizes = defaults.object(forKey: Keys.showsSizes) as? Bool ?? true
+        fullSizeResults = defaults.dictionary(forKey: Keys.fullSizeResults) as? [String: String] ?? [:]
         burstCount = Burst.count(fromStored: defaults.object(forKey: Keys.burst) as? Int)
         stripLayout = StripLayout(rawValue: defaults.string(forKey: Keys.stripLayout) ?? "") ?? .strip
         soundsEnabled = defaults.object(forKey: Keys.sounds) as? Bool ?? true
@@ -718,7 +733,8 @@ final class AppModel {
             // Time to get in place for the first shot, then a short beat to change pose for each of the rest.
             try await countdown(index == 0 ? max(timerSeconds, 3) : 2)
             phase = .capturing
-            let image = try await takeStill()
+            // A strip's photos are 1200 pixels wide, which a frame of the video already fills.
+            let image = try await takeStill(fullSize: false)
             let shot = await Task.detached(priority: .userInitiated) { () -> CGImage? in
                 let scale = CIFilter.lanczosScaleTransform()
                 scale.inputImage = image
@@ -769,13 +785,68 @@ final class AppModel {
         }
     }
 
-    /// One finished still, mirrored and with the effect, exactly as the preview showed it.
-    private func takeStill() async throws -> CIImage {
+    // MARK: Sizes
+
+    /// The sizes the label on the stage shows.
+    var shotSizes: ShotSizes {
+        let kind: ShotSizes.Kind = switch mode {
+        case .video: .video
+        case .strip: .strip
+        case .photo: takesBurst ? .burst(burstCount) : .photo
+        }
+        return ShotSizes(kind: kind, liveWhole: camera.sourceSize, ratio: camera.shotRatio, enlargement: camera.enlargement,
+                         lensZoom: camera.lensZoomFactor, fullSize: fullSizeOutlook, stripLayout: stripLayout)
+    }
+
+    /// What the camera's full-size photo will be for the next photo.
+    private var fullSizeOutlook: ShotSizes.FullSize {
+        let whole: CGSize
+        switch camera.fullSizeOffer {
+        case .none:
+            return .off(nil)
+        case .phoneRefused:
+            return .off(highResolutionStills ? "the phone sent no full-size photo" : "Larger Stills is off in Settings")
+        case .listed(let size):
+            whole = size
+        case .phone:
+            let live = camera.sourceSize
+            whole = ShotSizes.phoneEstimate(liveAspect: live.height > 0 ? live.width / live.height : 16.0 / 9)
+        }
+        guard highResolutionStills else { return .off("Larger Stills is off in Settings") }
+        let effects = camera.systemEffects
+        if effects.portrait { return .off("Portrait is on") }
+        if effects.studioLight { return .off("Studio Light is on") }
+        if effects.centerStage || effects.centerStageActive { return .off("Center Stage is on") }
+        guard let key = fullSizeKey, let known = fullSizeResults[key] else { return .on(whole: whole, known: false) }
+        if known == "none" { return .noMatch }
+        let parts = known.split(separator: "x").compactMap { Double($0) }
+        guard parts.count == 2 else { return .on(whole: whole, known: false) }
+        return .on(whole: CGSize(width: parts[0], height: parts[1]), known: true)
+    }
+
+    private var fullSizeKey: String? {
+        camera.activeCameraID.map { "\($0) \(camera.lensName)" }
+    }
+
+    /// Keeps what a full-size photo turned out to be, so the label can say it for the next one.
+    private func learn(from still: StillProcessor.MatchedStill, lensZoom: CGFloat) {
+        guard let key = fullSizeKey else { return }
+        if let whole = still.whole {
+            // The lens's whole picture: a zoomed photo holds the zoom less of it.
+            fullSizeResults[key] = "\(Int((whole.width * lensZoom).rounded()))x\(Int((whole.height * lensZoom).rounded()))"
+        } else if still.matched == false {
+            fullSizeResults[key] = "none"
+        }
+    }
+
+    /// One finished still, mirrored and with the effect, exactly as the preview showed it. With `fullSize`, the
+    /// camera's own full-size photo is used when it has one.
+    private func takeStill(fullSize: Bool = true) async throws -> CIImage {
         // The shot is the frame the preview is showing, so it is exactly what was seen.
         // The camera's own still replaces it only when it is larger than the live picture and shows the same
         // picture, and never while Center Stage, Portrait or Studio Light is on, because the still might not
         // carry those.
-        let usesCameraStill = highResolutionStills && !isDemo && camera.engine.offersLargerStills && !camera.systemEffects.anyActive
+        let usesCameraStill = fullSize && highResolutionStills && !isDemo && camera.engine.offersLargerStills && !camera.systemEffects.anyActive
 
         if flashEnabled {
             await flash.fire(on: NSApp.mainWindow?.screen)
@@ -799,12 +870,14 @@ final class AppModel {
             let zoom = camera.enlargement
             let lensZoom = camera.lensZoomFactor
             let context = camera.engine.ciContext
+            defer { camera.refreshFullSizeOffer() }
             do {
                 let data = try await camera.engine.capturePhoto()
                 let still = await Task.detached(priority: .userInitiated) {
                     StillProcessor.matchedImage(fromPhotoData: data, reference: reference, lensZoom: lensZoom, mirrored: mirrored,
                                                 effect: effect, ratio: ratio, zoom: zoom, context: context)
                 }.value
+                learn(from: still, lensZoom: lensZoom)
                 if let image = still.image {
                     Log.capture.notice("shot from the camera's still, \(Int(image.extent.width))x\(Int(image.extent.height)): \(still.note, privacy: .public)")
                     return image

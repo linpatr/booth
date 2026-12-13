@@ -103,6 +103,14 @@ private struct LiveOverlay: View {
             badges
                 .padding(.top, 14)
         }
+        .overlay(alignment: .topLeading) {
+            if model.showsSizes, model.camera.hasFrames, !model.isBusy {
+                SizeLabel()
+                    .padding(14)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.snappy, value: model.isBusy)
         .overlay(alignment: .bottom) {
             VStack(spacing: 10) {
                 if let notice = model.camera.standInNotice {
@@ -173,6 +181,43 @@ private struct LiveOverlay: View {
             }
             .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
+    }
+}
+
+/// The size of the live picture and of the next shot, so it is plain what Portrait, a zoom or a burst costs.
+/// The tooltip says where each comes from.
+private struct SizeLabel: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let sizes = model.shotSizes
+        HStack(spacing: 8) {
+            Text(sizes.liveText)
+                .foregroundStyle(.secondary)
+            divider
+            Text(sizes.shotText)
+            if let note = sizes.note {
+                divider
+                Text(note.prefix(1).uppercased() + note.dropFirst())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .font(.system(size: 11, weight: .semibold, design: .rounded))
+        .monospacedDigit()
+        .contentTransition(.numericText())
+        .padding(.horizontal, 11)
+        .frame(height: 26)
+        .glassEffect(.regular, in: .capsule)
+        .animation(.snappy, value: sizes)
+        .help(sizes.help)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var divider: some View {
+        Capsule()
+            .fill(.secondary.opacity(0.5))
+            .frame(width: 1, height: 12)
     }
 }
 

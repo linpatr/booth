@@ -38,6 +38,8 @@ final class CameraModel {
     private(set) var aspectRatio: CGFloat = 4.0 / 3.0
     /// The size of the camera's whole picture, before the cut. Zero until frames arrive.
     private(set) var sourceSize: CGSize = .zero
+    /// What larger photo the camera offers. Read again after every photo, which can change it.
+    private(set) var fullSizeOffer: CaptureEngine.FullSizeOffer = .none
     private(set) var hasFrames = false
     private(set) var systemEffects = SystemEffects()
     /// Set when the chosen camera is away and another one is standing in.
@@ -183,11 +185,12 @@ final class CameraModel {
 
         engine.onFrameSize = { [weak self] size, whole in
             guard let self, size.width > 0, size.height > 0 else { return }
+            // The size first: views that appear with the first frame read it.
+            self.sourceSize = whole
             withAnimation(.smooth(duration: 0.35)) {
                 self.aspectRatio = size.width / size.height
                 self.hasFrames = true
             }
-            self.sourceSize = whole
             if self.status == .starting { self.status = .running }
         }
         engine.onProblem = { [weak self] message in
@@ -498,7 +501,19 @@ final class CameraModel {
             }
             self.refreshSystemEffects()
             self.refreshLens()
+            self.refreshFullSizeOffer()
         }
+    }
+
+    func refreshFullSizeOffer() {
+        let offer = isDemo ? .none : engine.fullSizeOffer
+        if offer != fullSizeOffer { fullSizeOffer = offer }
+    }
+
+    /// Which of the camera's lenses is in use, for remembering what its full-size photos turned out to be.
+    var lensName: String {
+        guard usesLensZoom else { return "fixed" }
+        return ShotZoom.lensSetting(for: zoom, hasUltraWide: lensHasUltraWide).ultraWide ? "ultra wide" : "main"
     }
 
     /// Whether the picture is flipped like a mirror, in the preview and in what is saved.

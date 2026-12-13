@@ -130,14 +130,25 @@ turning on "high resolution capture", an older switch the iPhone does not list. 
 has them" on, Booth turns it on for an iPhone and asks for one with every photo. A full-size photo may be framed
 differently from the video: 4:3 where the video is 16:9, without the phone's zoom, or squeezed. So Booth looks for the
 live picture in it, by comparing the two small and in grey at many sizes and positions. It saves that part of the
-photo, which has far more pixels than the video. If the photo does not come, is no larger, or does not show the
-live picture (taken through another lens, say), Booth saves the frame from the press instead. And if the first
+photo, which has far more pixels than the video. If the photo does not come or does not show the live picture (taken through another lens, say), Booth saves the frame from the press instead. And if the first
 full-size photo is no larger than the video, Booth stops asking until it is opened again. The log says what came
 back and what was saved.
 
 With an iPhone 14 on macOS 27, the full-size photo is 4032×2268: the 16:9 part of the 12-megapixel sensor. The video
 shows about 98% of its width and 95% of its height, stretched to 16:9, so Booth saves a 3972×2234 photo shaped like
 the preview. That is about four times the pixels of the video.
+
+Zooming an iPhone 14 past 1× uses only the middle of its sensor, since it has no zoom lens: at 2× half the width and
+half the height, a quarter of the detail, and at 3× a ninth. A zoomed photo is saved with the detail it holds, about
+2.2 MP at 2× and 1 MP at 3×, and never enlarged. It is still the phone's photo, which is cleaner than a frame of the
+compressed video. 0.5× is the phone's separate ultra wide camera. Bursts, strips and videos always use the live
+video: a full-size photo takes about a second to arrive, and a strip's photos are 1200 pixels wide.
+
+**Sizes.** A label at the top left of the preview shows the live picture's size and what the next shot will be saved
+at, as in "Live 2.1 MP | Photo 8.9 MP". When the photo will be a frame of the video though a full-size one could have
+been had, it says why: "Portrait is on", for example. Before the first photo at a zoom, the photo's size is a guess
+and says "about". Booth remembers what each lens's full-size photos turned out to be. The tooltip explains each
+number. Camera › Show Sizes hides the label.
 
 Some cameras offer a still larger than their live picture. With "Larger stills when the camera has them" on in
 Settings, Booth takes that still instead and applies the same shape, zoom, mirroring and effect to it. It keeps to the preview

@@ -115,6 +115,7 @@ struct BoothCommands: Commands {
             .pickerStyle(.inline)
 
             Toggle("Mirror", isOn: Binding(get: { model.camera.isMirrored }, set: { model.camera.isMirrored = $0 }))
+            Toggle("Show Sizes", isOn: Binding(get: { model.showsSizes }, set: { model.showsSizes = $0 }))
                 .keyboardShortcut("m", modifiers: [.command, .shift])
 
             // What quitting and reopening does to the camera. An iPhone that was turned upright can keep its
