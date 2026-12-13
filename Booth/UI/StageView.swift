@@ -192,59 +192,66 @@ private struct SizeLabel: View {
     var body: some View {
         let sizes = model.shotSizes
         let settings = model.pictureSettings
-        // One line where it fits, and the lens and effects on a second line where it does not.
+        var first = [InfoLabel.Part(sizes.liveText, secondary: true), InfoLabel.Part(sizes.shotText)]
+        if let note = sizes.note {
+            first.append(InfoLabel.Part(note.prefix(1).uppercased() + note.dropFirst(), secondary: true))
+        }
+        return InfoLabel(first: first, second: settings.items.map { InfoLabel.Part($0) },
+                         help: [sizes.help, settings.help].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+    }
+}
+
+/// Short facts on glass in the corner of the stage, split by thin lines. One line where it fits, and the second
+/// group on a line of its own where it does not.
+struct InfoLabel: View {
+    struct Part: Hashable {
+        var text: String
+        var secondary = false
+
+        init(_ text: some StringProtocol, secondary: Bool = false) {
+            self.text = String(text)
+            self.secondary = secondary
+        }
+    }
+
+    let first: [Part]
+    var second: [Part] = []
+    var help: String
+
+    var body: some View {
         ViewThatFits(in: .horizontal) {
-            capsule { sizeItems(sizes); settingItems(settings, leadingDivider: true) }
+            capsule(first + second)
             VStack(alignment: .leading, spacing: 6) {
-                capsule { sizeItems(sizes) }
-                if !settings.items.isEmpty {
-                    capsule { settingItems(settings, leadingDivider: false) }
-                }
+                capsule(first)
+                if !second.isEmpty { capsule(second) }
             }
         }
         .font(.system(size: 11, weight: .semibold, design: .rounded))
         .monospacedDigit()
         .contentTransition(.numericText())
-        .animation(.snappy, value: sizes)
-        .animation(.snappy, value: settings)
-        .help([sizes.help, settings.help].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        .animation(.snappy, value: first)
+        .animation(.snappy, value: second)
+        .help(help)
         .accessibilityElement(children: .combine)
     }
 
-    private func capsule(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack(spacing: 8) { content() }
-            .fixedSize()
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .glassEffect(.regular, in: .capsule)
-    }
-
-    @ViewBuilder
-    private func sizeItems(_ sizes: ShotSizes) -> some View {
-        Text(sizes.liveText)
-            .foregroundStyle(.secondary)
-        divider
-        Text(sizes.shotText)
-        if let note = sizes.note {
-            divider
-            Text(note.prefix(1).uppercased() + note.dropFirst())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+    private func capsule(_ parts: [Part]) -> some View {
+        HStack(spacing: 8) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                if index > 0 {
+                    Capsule()
+                        .fill(.secondary.opacity(0.5))
+                        .frame(width: 1, height: 12)
+                }
+                Text(part.text)
+                    .foregroundStyle(part.secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+            }
         }
-    }
-
-    @ViewBuilder
-    private func settingItems(_ settings: PictureSettings, leadingDivider: Bool) -> some View {
-        ForEach(Array(settings.items.enumerated()), id: \.element) { index, item in
-            if leadingDivider || index > 0 { divider }
-            Text(item)
-        }
-    }
-
-    private var divider: some View {
-        Capsule()
-            .fill(.secondary.opacity(0.5))
-            .frame(width: 1, height: 12)
+        .fixedSize()
+        .padding(.horizontal, 11)
+        .frame(height: 26)
+        .glassEffect(.regular, in: .capsule)
     }
 }
 
@@ -367,6 +374,7 @@ struct ViewerView: View {
     let item: LibraryItem
     @State private var image: NSImage?
     @State private var player: AVPlayer?
+    @State private var details: ShotDetails?
 
     var body: some View {
         ZStack {
@@ -382,10 +390,24 @@ struct ViewerView: View {
                     .controlSize(.large)
             }
         }
+        // The shot's own size, and how it was taken, as the live picture's label says it before.
+        .overlay(alignment: .topLeading) {
+            if model.showsSizes, let details {
+                InfoLabel(first: [InfoLabel.Part(details.title)] + (details.sourceText.map { [InfoLabel.Part($0, secondary: true)] } ?? []),
+                          second: (details.note?.settings ?? []).map { InfoLabel.Part($0) },
+                          help: details.help)
+                    .padding(14)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.snappy, value: details)
         // Right-click the picture for the same menu its filmstrip tile has.
         .contextMenu { ShotMenu(item: item, model: model) }
         .task(id: item.cacheKey) {
             await load()
+        }
+        .task(id: item.cacheKey) {
+            details = await model.library.details(for: item)
         }
         .onDisappear {
             player?.pause()

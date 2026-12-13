@@ -660,10 +660,12 @@ final class AppModel {
         }
         try await countdown(timerSeconds)
         phase = .capturing
-        let image = try await takeStill()
+        let settings = pictureSettings.items
+        let (image, fromCamera) = try await takeStill()
+        let note = ShotNote(source: fromCamera ? .fullSize : .videoFrame, settings: settings)
         let context = camera.engine.ciContext
         let encoded = await Task.detached(priority: .userInitiated) {
-            StillProcessor.encode(image, context: context)
+            StillProcessor.encode(image, context: context, note: note)
         }.value
         guard let encoded else { throw CaptureError.couldNotEncode }
         try await store(encoded.data, fileExtension: encoded.fileExtension, kind: .photo)
@@ -687,6 +689,7 @@ final class AppModel {
 
         // Each photo is the frame the preview is showing, like a single photo with no larger still to wait
         // for. It is encoded as soon as it is taken, so a burst never holds more than one frame of the camera's.
+        let note = ShotNote(source: .videoFrame, settings: pictureSettings.items)
         var photos: [(data: Data, fileExtension: String)] = []
         var lastSequence: UInt64?
         for index in 0..<count {
@@ -706,7 +709,7 @@ final class AppModel {
             }
             let image = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
             let encoded = await Task.detached(priority: .userInitiated) {
-                StillProcessor.encode(image, context: context)
+                StillProcessor.encode(image, context: context, note: note)
             }.value
             guard let encoded else { throw CaptureError.couldNotEncode }
             photos.append(encoded)
@@ -729,12 +732,14 @@ final class AppModel {
     private func runStrip() async throws {
         var shots: [CGImage] = []
         let context = camera.engine.ciContext
+        var note = ShotNote(source: .videoFrames)
         for index in 0..<Self.shotsPerStrip {
             // Time to get in place for the first shot, then a short beat to change pose for each of the rest.
             try await countdown(index == 0 ? max(timerSeconds, 3) : 2)
             phase = .capturing
             // A strip's photos are 1200 pixels wide, which a frame of the video already fills.
-            let image = try await takeStill(fullSize: false)
+            if index == 0 { note.settings = pictureSettings.items }
+            let image = try await takeStill(fullSize: false).image
             let shot = await Task.detached(priority: .userInitiated) { () -> CGImage? in
                 let scale = CIFilter.lanczosScaleTransform()
                 scale.inputImage = image
@@ -749,9 +754,10 @@ final class AppModel {
         }
         withAnimation(.snappy) { phase = .finishing }
         let layout = stripLayout
+        let finalNote = note
         let encoded = await Task.detached(priority: .userInitiated) { () -> (data: Data, fileExtension: String)? in
             guard let sheet = StillProcessor.composeSheet(shots, layout: layout, date: Date()) else { return nil }
-            return StillProcessor.encode(sheet)
+            return StillProcessor.encode(sheet, note: finalNote)
         }.value
         guard let encoded else { throw CaptureError.couldNotEncode }
         try await store(encoded.data, fileExtension: encoded.fileExtension, kind: .photo)
@@ -848,8 +854,8 @@ final class AppModel {
     }
 
     /// One finished still, mirrored and with the effect, exactly as the preview showed it. With `fullSize`, the
-    /// camera's own full-size photo is used when it has one.
-    private func takeStill(fullSize: Bool = true) async throws -> CIImage {
+    /// camera's own full-size photo is used when it has one, and `fromCamera` says whether it was.
+    private func takeStill(fullSize: Bool = true) async throws -> (image: CIImage, fromCamera: Bool) {
         // The shot is the frame the preview is showing, so it is exactly what was seen.
         // The camera's own still replaces it only when it shows the same picture, and never while Center Stage,
         // Portrait, Studio Light or Background is on, because the still would not carry those.
@@ -887,7 +893,7 @@ final class AppModel {
                 learn(from: still, lensZoom: lensZoom)
                 if let image = still.image {
                     Log.capture.notice("shot from the camera's still, \(Int(image.extent.width))x\(Int(image.extent.height)): \(still.note, privacy: .public)")
-                    return image
+                    return (image, true)
                 }
                 Log.capture.notice("camera still not used: \(still.note, privacy: .public)")
             } catch {
@@ -896,7 +902,7 @@ final class AppModel {
         }
         guard let frame = pressed.image ?? camera.engine.hub.snapshot().image else { throw CaptureError.noFrame }
         Log.capture.notice("shot from the preview frame, \(Int(frame.extent.width))x\(Int(frame.extent.height))")
-        return frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
+        return (frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY)), false)
     }
 
     /// Gives the camera a quarter of a second under the flash, then waits for the next frame to come in.

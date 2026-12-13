@@ -138,8 +138,9 @@ enum StillProcessor {
         return result
     }
 
-    /// HEIC data for `image`, falling back to JPEG if the HEIC encoder is not available.
-    static func encode(_ image: CIImage, context: CIContext, quality: Double = 0.9) -> (data: Data, fileExtension: String)? {
+    /// HEIC data for `image`, falling back to JPEG if the HEIC encoder is not available. `note` goes in its metadata.
+    static func encode(_ image: CIImage, context: CIContext, quality: Double = 0.9, note: ShotNote? = nil) -> (data: Data, fileExtension: String)? {
+        let image = note == nil ? image : image.settingProperties(ShotNote.properties(image.properties, adding: note))
         let options: [CIImageRepresentationOption: Any] = [
             CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality
         ]
@@ -152,12 +153,14 @@ enum StillProcessor {
         return nil
     }
 
-    /// HEIC data for a bitmap, used for the composed strip.
-    static func encode(_ image: CGImage, quality: Double = 0.9) -> (data: Data, fileExtension: String)? {
+    /// HEIC data for a bitmap, used for the composed strip. `note` goes in its metadata.
+    static func encode(_ image: CGImage, quality: Double = 0.9, note: ShotNote? = nil) -> (data: Data, fileExtension: String)? {
+        var properties = ShotNote.properties([:], adding: note)
+        properties[kCGImageDestinationLossyCompressionQuality as String] = quality
         for (type, ext) in [(UTType.heic, "heic"), (UTType.jpeg, "jpg")] {
             let data = NSMutableData()
             guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { continue }
-            CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+            CGImageDestinationAddImage(destination, image, properties as CFDictionary)
             if CGImageDestinationFinalize(destination) { return (data as Data, ext) }
         }
         return nil

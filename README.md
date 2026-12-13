@@ -152,6 +152,11 @@ video. Edge Light is real light, so it does not. When the photo will be a frame 
 why. Before the first photo at a zoom, the photo's size is a guess and says "about". Booth remembers what each lens's full-size photos turned out to be. The tooltip explains each
 number. Camera › Show Sizes hides the label.
 
+The viewer has the same label for a saved shot: its size, where the picture came from ("Full-size photo" or "Video
+frame"), and the lens and effects it was taken with. Booth writes that last part into each photo's EXIF user comment,
+as "Booth | Full-size photo | Main 1x | Portrait f/3", so it stays with the photo in Photos too. Shots from before
+this, and videos, show their size only.
+
 Some cameras offer a still larger than their live picture. With "Larger stills when the camera has them" on in
 Settings, Booth takes that still instead and applies the same shape, zoom, mirroring and effect to it. It keeps to the preview
 frame while Center Stage, Portrait or Studio Light is on, so the shot shows the effect you saw.

@@ -54,6 +54,7 @@ final class Library {
     private var folderMonitor: DispatchSourceFileSystemObject?
     /// Length and shape of video files, by cache key. Reading them means opening the file, so it is done once.
     private var videoDetails: [String: (duration: TimeInterval, aspectRatio: CGFloat?)] = [:]
+    @ObservationIgnored private var shotDetails: [String: ShotDetails] = [:]
 
     private enum Keys {
         static let keepInPhotos = "keepShotsInPhotos"
@@ -504,6 +505,65 @@ final class Library {
                       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
                 return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
             }.value
+        }
+    }
+
+    /// The shot's size, and how it was taken if its file says, for the viewer's label.
+    func details(for item: LibraryItem) async -> ShotDetails? {
+        if let known = shotDetails[item.cacheKey] { return known }
+        let details: ShotDetails?
+        switch (item.source, item.kind) {
+        case (.file(let url), .photo):
+            details = await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                return Self.photoDetails(source, pixels: nil)
+            }.value
+        case (.file(let url), .video):
+            details = await Self.videoDetails(AVURLAsset(url: url))
+        case (.photos, let kind):
+            guard let asset = asset(for: item) else { return nil }
+            let pixels = CGSize(width: asset.pixelWidth, height: asset.pixelHeight)
+            if kind == .video {
+                details = ShotDetails(isVideo: true, pixels: pixels)
+            } else {
+                // The note is in the original file. Its size is the one Photos shows, which an edit can change.
+                let data = await originalData(of: asset)
+                let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                details = source.flatMap { Self.photoDetails($0, pixels: pixels) } ?? ShotDetails(pixels: pixels)
+            }
+        }
+        if let details { shotDetails[item.cacheKey] = details }
+        return details
+    }
+
+    nonisolated private static func photoDetails(_ source: CGImageSource, pixels: CGSize?) -> ShotDetails? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
+        let note = ShotNote.read(from: properties)
+        if let pixels { return ShotDetails(pixels: pixels, note: note) }
+        guard let width = properties[kCGImagePropertyPixelWidth as String] as? CGFloat,
+              let height = properties[kCGImagePropertyPixelHeight as String] as? CGFloat else { return nil }
+        let orientation = properties[kCGImagePropertyOrientation as String] as? UInt32 ?? 1
+        // Orientations 5 to 8 are stored on their side.
+        let upright = orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        return ShotDetails(pixels: upright, note: note)
+    }
+
+    private static func videoDetails(_ asset: AVURLAsset) async -> ShotDetails? {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
+        let turned = size.applying(transform)
+        return ShotDetails(isVideo: true, pixels: CGSize(width: abs(turned.width), height: abs(turned.height)))
+    }
+
+    private func originalData(of asset: PHAsset) async -> Data? {
+        let options = PHImageRequestOptions()
+        options.version = .original
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                continuation.resume(returning: data)
+            }
         }
     }
 

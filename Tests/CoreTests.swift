@@ -1044,3 +1044,59 @@ final class PictureSettingsTests: XCTestCase {
         XCTAssertEqual(ShotSizes.megapixels(CGSize(width: 1344, height: 756)), "1.0 MP")
     }
 }
+
+final class ShotNoteTests: XCTestCase {
+    func testTheCommentReadsBack() {
+        let note = ShotNote(source: .fullSize, settings: ["Main 1×", "Portrait f/3"])
+        XCTAssertEqual(note.comment, "Booth | Full-size photo | Main 1x | Portrait f/3")
+        XCTAssertTrue(note.comment.allSatisfy(\.isASCII))
+        XCTAssertEqual(ShotNote(comment: note.comment), note)
+        XCTAssertEqual(ShotNote(comment: "Booth | Video frame"), ShotNote(source: .videoFrame))
+        XCTAssertNil(ShotNote(comment: "Shot on a phone"))
+        XCTAssertNil(ShotNote(comment: "Booth | Something new"))
+    }
+
+    func testTheNoteJoinsTheOtherMetadata() {
+        let exif = kCGImagePropertyExifDictionary as String
+        let properties: [String: Any] = [exif: [kCGImagePropertyExifLensModel as String: "back camera"]]
+        let result = ShotNote.properties(properties, adding: ShotNote(source: .videoFrame))
+        let merged = result[exif] as? [String: Any]
+        XCTAssertEqual(merged?[kCGImagePropertyExifLensModel as String] as? String, "back camera")
+        XCTAssertEqual(ShotNote.read(from: result), ShotNote(source: .videoFrame))
+        XCTAssertEqual(ShotNote.properties(properties, adding: nil).count, 1)
+    }
+
+    func testAnEncodedPhotoCarriesItsNote() throws {
+        let note = ShotNote(source: .fullSize, settings: ["Ultra Wide 0.5×", "Studio Light 50%"])
+        let image = CIImage(color: CIColor(red: 0.4, green: 0.5, blue: 0.6)).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 48))
+        let encoded = try XCTUnwrap(StillProcessor.encode(image, context: CIContext(), note: note))
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
+        XCTAssertEqual(ShotNote.read(from: properties), note)
+    }
+
+    func testAnEncodedSheetCarriesItsNote() throws {
+        let note = ShotNote(source: .videoFrames, settings: ["Main 1×"])
+        let context = CIContext()
+        let bitmap = try XCTUnwrap(context.createCGImage(CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 40, height: 40)),
+                                                         from: CGRect(x: 0, y: 0, width: 40, height: 40)))
+        let encoded = try XCTUnwrap(StillProcessor.encode(bitmap, note: note))
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
+        XCTAssertEqual(ShotNote.read(from: properties), note)
+    }
+
+    func testDetailsText() {
+        let full = ShotDetails(pixels: CGSize(width: 3972, height: 2234), note: ShotNote(source: .fullSize, settings: ["Main 1×"]))
+        XCTAssertEqual(full.title, "Photo 8.9 MP")
+        XCTAssertEqual(full.sourceText, "Full-size photo")
+        XCTAssertTrue(full.help.contains("3972 × 2234 pixels"), full.help)
+        XCTAssertTrue(full.help.contains("Taken with Main 1×."), full.help)
+        XCTAssertEqual(ShotDetails(pixels: CGSize(width: 1200, height: 3600), note: ShotNote(source: .videoFrames)).title, "Strip 4.3 MP")
+        XCTAssertEqual(ShotDetails(isVideo: true, pixels: CGSize(width: 1920, height: 1080)).title, "Video 1920×1080")
+        let old = ShotDetails(pixels: CGSize(width: 1920, height: 1080))
+        XCTAssertNil(old.sourceText)
+        XCTAssertTrue(old.help.contains("did not note"), old.help)
+    }
+}
+
