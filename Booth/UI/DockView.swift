@@ -45,6 +45,10 @@ struct ControlRow: View {
             ShutterButton()
         }
         .frame(height: Metrics.controlHeight)
+        // The click that brings Booth's window forward also presses the button or opens the menu under it.
+        // Without this, that first click only brings the window forward, so coming from another app a menu
+        // seemed not to open.
+        .allowsWindowActivationEvents(true)
         .animation(.snappy, value: model.isBusy)
     }
 
