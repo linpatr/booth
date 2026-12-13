@@ -772,3 +772,172 @@ final class BurstTests: XCTestCase {
         XCTAssertLessThan(Burst.length(of: Burst.choices.max() ?? 1), .seconds(4))
     }
 }
+
+final class PhotoCoachTests: XCTestCase {
+    /// A well lit, straight-on face, framed with the eyes a third of the way down.
+    private func goodReading() -> PhotoCoach.Reading {
+        PhotoCoach.Reading(
+            faceBox: CGRect(x: 0.38, y: 0.22, width: 0.24, height: 0.30),
+            eyeLine: 0.35,
+            roll: 2, yaw: 3, pitch: 0,
+            faceBrightness: 0.55, leftBrightness: 0.55, rightBrightness: 0.53,
+            backgroundBrightness: 0.6,
+            clipped: 0
+        )
+    }
+
+    private func verdict(_ change: (inout PhotoCoach.Reading) -> Void) -> PhotoCoach.Verdict {
+        var reading = goodReading()
+        change(&reading)
+        return PhotoCoach.verdict(for: reading)
+    }
+
+    func testAGoodShotHasNoTipsAndGoodGrades() {
+        let verdict = PhotoCoach.verdict(for: goodReading())
+        XCTAssertNil(verdict.first)
+        for area in PhotoCoach.Area.allCases {
+            XCTAssertEqual(verdict.grades[area], .good, "\(area)")
+        }
+    }
+
+    func testEachProblemGivesItsTip() {
+        XCTAssertEqual(verdict { $0.backgroundBrightness = 0.85; $0.faceBrightness = 0.4 }.first, .backlit)
+        XCTAssertEqual(verdict { $0.faceBrightness = 0.15; $0.leftBrightness = 0.15; $0.rightBrightness = 0.15; $0.backgroundBrightness = 0.2 }.first, .tooDark)
+        // A dark face against a bright room is backlight, the cause.
+        XCTAssertEqual(verdict { $0.faceBrightness = 0.15; $0.leftBrightness = 0.15; $0.rightBrightness = 0.15 }.first, .backlit)
+        XCTAssertEqual(verdict { $0.faceBrightness = 0.9 }.first, .washedOut)
+        XCTAssertEqual(verdict { $0.clipped = 0.3 }.first, .washedOut)
+        XCTAssertEqual(verdict { $0.leftBrightness = 0.65; $0.rightBrightness = 0.4 }.first, .unevenLight)
+        XCTAssertEqual(verdict { $0.pitch = -20 }.first, .cameraBelow)
+        XCTAssertEqual(verdict { $0.pitch = 30 }.first, .lookingDown)
+        XCTAssertEqual(verdict { $0.yaw = -35 }.first, .turnedAway)
+        XCTAssertEqual(verdict { $0.roll = 25 }.first, .headTilted)
+        XCTAssertEqual(verdict { $0.eyeLine = 0.1 }.first, .headAtTop)
+        XCTAssertEqual(verdict { $0.faceBox.size.height = 0.7 }.first, .tooClose)
+        XCTAssertEqual(verdict { $0.faceBox.size.height = 0.08 }.first, .tooFar)
+        XCTAssertEqual(verdict { $0.eyeLine = 0.62 }.first, .tooMuchHeadroom)
+        XCTAssertEqual(verdict { $0.faceBox.origin.x = 0.02 }.first, .offCenter)
+        XCTAssertEqual(verdict { $0.otherFaces = [CGRect(x: 0, y: 0.3, width: 0.1, height: 0.2)] }.first, .someoneCutOff)
+    }
+
+    func testEveryTipCanBeGivenAndHasWords() {
+        // Every tip in the list is reached by one of the problems above, and says something.
+        for tip in PhotoCoach.Tip.allCases {
+            XCTAssertFalse(tip.message.isEmpty, "\(tip)")
+            XCTAssertTrue(tip.message.hasSuffix("."), "\(tip)")
+        }
+    }
+
+    func testADimFaceIsDarkOnlyInADimRoom() {
+        // Dark skin in good light reads dim: the room around it says the light is fine.
+        XCTAssertNil(verdict { $0.faceBrightness = 0.3; $0.leftBrightness = 0.3; $0.rightBrightness = 0.3; $0.backgroundBrightness = 0.5 }.first)
+        XCTAssertEqual(verdict { $0.faceBrightness = 0.3; $0.leftBrightness = 0.3; $0.rightBrightness = 0.3; $0.backgroundBrightness = 0.3 }.first, .tooDark)
+    }
+
+    func testLightIsSaidBeforeAngleAndAngleBeforeFraming() {
+        let verdict = verdict {
+            $0.faceBox.origin.x = 0.02
+            $0.roll = 30
+            $0.backgroundBrightness = 0.85
+            $0.faceBrightness = 0.4
+        }
+        XCTAssertEqual(verdict.tips, [.backlit, .headTilted, .offCenter])
+        XCTAssertEqual(verdict.grades[.light], .poor)
+        XCTAssertEqual(verdict.grades[.angle], .fair)
+        XCTAssertEqual(verdict.grades[.framing], .fair)
+    }
+
+    func testBacklightIsNotAlsoCalledDarkOrUneven() {
+        let tips = verdict {
+            $0.backgroundBrightness = 0.9
+            $0.faceBrightness = 0.15
+            $0.leftBrightness = 0.2
+            $0.rightBrightness = 0.1
+        }.tips
+        XCTAssertEqual(tips.first, .backlit)
+        XCTAssertFalse(tips.contains(.tooDark))
+    }
+
+    func testADarkFaceIsNotAlsoCalledUneven() {
+        let tips = verdict { $0.faceBrightness = 0.1; $0.leftBrightness = 0.15; $0.rightBrightness = 0.05; $0.backgroundBrightness = 0.2 }.tips
+        XCTAssertEqual(tips, [.tooDark])
+    }
+
+    func testOnlyOneSizeTipAtATime() {
+        let close = verdict { $0.faceBox.size.height = 0.7; $0.eyeLine = 0.6 }.tips
+        XCTAssertTrue(close.contains(.tooClose))
+        XCTAssertFalse(close.contains(.tooMuchHeadroom))
+        let far = verdict { $0.faceBox.size.height = 0.08; $0.eyeLine = 0.6 }.tips
+        XCTAssertTrue(far.contains(.tooFar))
+        XCTAssertFalse(far.contains(.tooMuchHeadroom))
+    }
+
+    func testMissingAnglesAndEyesAreNotJudged() {
+        let verdict = verdict { $0.roll = nil; $0.yaw = nil; $0.pitch = nil; $0.eyeLine = nil }
+        XCTAssertNil(verdict.first)
+    }
+
+    func testTheSmootherEvensOutOneOddFrame() {
+        var smoother = PhotoCoach.Smoother()
+        let good = goodReading()
+        XCTAssertEqual(smoother.add(good, at: 0), good)
+        var odd = good
+        odd.roll = 30
+        let average = smoother.add(odd, at: 0.25)
+        XCTAssertNotNil(average)
+        XCTAssertLessThan(average!.roll!, PhotoCoach.Limits.tilted)
+        XCTAssertGreaterThan(average!.roll!, good.roll!)
+    }
+
+    func testTheSmootherForgetsAFaceThatIsGone() {
+        var smoother = PhotoCoach.Smoother()
+        _ = smoother.add(goodReading(), at: 0)
+        // Missing for a moment: the last average stays.
+        XCTAssertNotNil(smoother.add(nil, at: 0.5))
+        // Missing for longer: there is no face.
+        XCTAssertNil(smoother.add(nil, at: 1.5))
+        // A new face starts a new average, not mixed with the old one.
+        var other = goodReading()
+        other.faceBrightness = 0.3
+        XCTAssertEqual(smoother.add(other, at: 2)?.faceBrightness, 0.3)
+    }
+
+    func testTheHolderShowsTheFirstTipAtOnce() {
+        var holder = PhotoCoach.TipHolder()
+        XCTAssertEqual(holder.update(.backlit, at: 0), .backlit)
+    }
+
+    func testTheHolderWaitsForANewTipToSettle() {
+        var holder = PhotoCoach.TipHolder()
+        _ = holder.update(.backlit, at: 0)
+        // A different tip for a moment does not replace the shown one.
+        XCTAssertEqual(holder.update(.headTilted, at: 2.2), .backlit)
+        XCTAssertEqual(holder.update(.backlit, at: 2.4), .backlit)
+        XCTAssertEqual(holder.update(.headTilted, at: 2.6), .backlit)
+        // Held long enough, it does.
+        XCTAssertEqual(holder.update(.headTilted, at: 3.5), .headTilted)
+    }
+
+    func testTheHolderKeepsATipUpLongEnoughToRead() {
+        var holder = PhotoCoach.TipHolder()
+        _ = holder.update(.backlit, at: 0)
+        // Fixed at once and steady: still shown until the hold is over.
+        XCTAssertEqual(holder.update(nil, at: 0.25), .backlit)
+        XCTAssertEqual(holder.update(nil, at: 1.2), .backlit)
+        XCTAssertNil(holder.update(nil, at: 2.1))
+    }
+
+    func testTheHolderStartsOverAfterAReset() {
+        var holder = PhotoCoach.TipHolder()
+        _ = holder.update(.backlit, at: 0)
+        holder.reset()
+        XCTAssertEqual(holder.update(.tooFar, at: 0.1), .tooFar)
+    }
+
+    func testPoseIdeasGoRoundInOrder() {
+        XCTAssertEqual(PhotoCoach.poseIdea(after: nil), 0)
+        XCTAssertEqual(PhotoCoach.poseIdea(after: 0), 1)
+        XCTAssertEqual(PhotoCoach.poseIdea(after: PhotoCoach.poseIdeas.count - 1), 0)
+        XCTAssertEqual(Set(PhotoCoach.poseIdeas).count, PhotoCoach.poseIdeas.count)
+    }
+}

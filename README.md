@@ -53,6 +53,30 @@ delete the rest. A strip also takes several shots on one press, but it pauses be
 sheet. The dots at the top of the picture fill as the photos are taken. With the timer on, it counts down once,
 before the first photo. Capture › Burst has the same choices.
 
+**Photo coach.** The coach button at the top right, or the C key, turns on a coach for the live picture. A card in
+its top left corner grades three things, Light, Angle and Framing, with a green check, a yellow "!" or a red warning
+sign, and says the one thing that would most improve the shot: "The light is behind you. Turn to face it.", "The
+camera is below your face. Raise it to eye level.", "Move closer to the camera." It looks at the largest face, marks
+it with four corners, and with the head too high or too low draws a line where the eyes should be. The light comes
+first, because it makes or spoils a portrait and is the hardest to fix afterward, then the camera's angle and height,
+then the framing.
+
+It judges:
+
+- Light: a bright background behind the face (backlight), a dark face in a dim room, a face so bright it loses
+  detail, and one half of the face much darker than the other. A dim face in a bright room is not called dark, since
+  skin itself can be dark.
+- Angle: the camera below the face, which looks up the nose (Vision's pitch, the chin raised), looking down, the face
+  turned away, and the head tilted. A camera a little above the eyes is allowed, as it is flattering.
+- Framing: the face too small or too large, the head at the top edge or too low, the face far off center, and in a
+  group, another face cut off by the edge.
+
+A tip must hold for a moment before it shows, and once shown stays at least two seconds, so it does not flicker. The
+figure button on the card, or the P key, gives a pose idea, the next one each time. With the coach on, a strip gives
+each of its four shots its own pose idea, shown by the countdown. The coach runs on the Mac with Apple's Vision
+framework, four times a second on a small copy of the picture. Nothing is saved or sent. It is hidden while a shot is
+taken, and it is never in the shots. Camera › Photo Coach and Camera › Pose Idea do the same.
+
 **Timer and flash.** The timer counts down 3, 5 or 10 seconds. The screen flash turns the whole display white for
 each photo, which lights your face in a dark room. During a burst it stays white from the first photo to the last.
 
@@ -126,7 +150,7 @@ frame while Center Stage, Portrait or Studio Light is on, so the shot shows the 
 The photos of a burst always come from the preview frames, because a camera's larger still takes too long to arrive
 to get three a second. Two photos of a burst are never the same frame.
 
-Booth logs the sizes it sees and which of the two it saved:
+Booth logs the sizes it sees and which of the two it saved, and each tip the coach gives with the numbers behind it:
 
 ```bash
 /usr/bin/log show --last 10m --info --predicate 'subsystem == "com.pats.booth"'
@@ -136,9 +160,9 @@ Booth logs the sizes it sees and which of the two it saved:
 
 | Folder | What is in it |
 | --- | --- |
-| `Booth/App` | The app, its menus, and `AppModel`, which runs the countdown and each kind of capture. |
-| `Booth/Camera` | `CameraModel` (which cameras exist, which is live), `CaptureEngine` (the capture session, stills, recording), `FrameSurface` (the Metal preview). |
-| `Booth/Core` | Effects, the strip layout, the burst choices, the shapes shots are cut to, the zoom, the layout of the grid of all shots, file naming and what Copy puts on the clipboard. No camera or UI, and covered by the tests. |
+| `Booth/App` | The app, its menus, `AppModel`, which runs the countdown and each kind of capture, and `CoachModel`, which runs the photo coach. |
+| `Booth/Camera` | `CameraModel` (which cameras exist, which is live), `CaptureEngine` (the capture session, stills, recording), `FrameSurface` (the Metal preview), `CoachAnalyzer` (the coach's measurements: the face, its angles and the light on it). |
+| `Booth/Core` | Effects, the strip layout, the burst choices, the photo coach's rules (`PhotoCoach`), the shapes shots are cut to, the zoom, the layout of the grid of all shots, file naming and what Copy puts on the clipboard. No camera or UI, and covered by the tests. |
 | `Booth/Library` | `Library`, which keeps shots in the Photos album or in the folder. |
 | `Booth/UI` | The SwiftUI views. |
 
@@ -155,3 +179,11 @@ open build/Booth.app --args --demo
 This runs Booth with a made-up moving picture and a made-up camera list. It asks for no permissions, keeps its
 settings apart, and saves to a temporary folder (or to the folder named in `BOOTH_DEMO_FOLDER`). It is for looking at
 the interface.
+
+To try the photo coach without a camera, name a picture with a face in `BOOTH_DEMO_IMAGE`. The demo shows it in
+place of the moving picture, drifting a little, and reads it again when the file changes, so pictures can be swapped
+while it runs:
+
+```bash
+BOOTH_DEMO_IMAGE=~/Desktop/face.png build/Booth.app/Contents/MacOS/Booth --demo
+```

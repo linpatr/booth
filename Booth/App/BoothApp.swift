@@ -142,6 +142,15 @@ struct BoothCommands: Commands {
 
             Divider()
 
+            // C and P. The window catches these keys itself when it is in front (see KeyCatcher).
+            Toggle("Photo Coach", isOn: Binding(get: { model.coach.isOn }, set: { model.coach.isOn = $0 }))
+                .keyboardShortcut("c", modifiers: [])
+            Button("Pose Idea") { model.coach.nextPose() }
+                .keyboardShortcut("p", modifiers: [])
+                .disabled(!model.coach.isOn)
+
+            Divider()
+
             Button(model.shelf == .effects ? "Hide Effects" : "Show Effects") {
                 withAnimation(.smooth(duration: 0.35)) {
                     model.shelf = model.shelf == .effects ? .filmstrip : .effects

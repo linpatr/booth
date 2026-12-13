@@ -89,18 +89,16 @@ struct ControlRow: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        GlassIconLabel(symbol: "square.stack.3d.down.right.fill", isOn: Burst.isOn(model.burstCount))
+                        GlassIconLabel(
+                            symbol: "square.stack.3d.down.right.fill",
+                            isOn: Burst.isOn(model.burstCount),
+                            badge: Burst.isOn(model.burstCount) ? "\(model.burstCount)" : nil
+                        )
                     }
                     .menuStyle(.button)
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .overlay(alignment: .topTrailing) {
-                        if Burst.isOn(model.burstCount) {
-                            CornerBadge(text: "\(model.burstCount)")
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
                     .disabled(model.isBusy)
                     .opacity(model.isBusy ? 0.55 : 1)
                     .help(Burst.isOn(model.burstCount)
@@ -143,18 +141,12 @@ struct ControlRow: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    GlassIconLabel(symbol: "timer", isOn: model.timerSeconds > 0)
+                    GlassIconLabel(symbol: "timer", isOn: model.timerSeconds > 0, badge: model.timerSeconds > 0 ? "\(model.timerSeconds)" : nil)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .overlay(alignment: .topTrailing) {
-                    if model.timerSeconds > 0 {
-                        CornerBadge(text: "\(model.timerSeconds)")
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
                 .help("Countdown before the shot")
                 .accessibilityLabel("Timer")
                 .accessibilityValue(model.timerSeconds == 0 ? "Off" : "\(model.timerSeconds) seconds")
