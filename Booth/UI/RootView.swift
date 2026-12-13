@@ -83,7 +83,7 @@ struct RootView: View {
             if key.characters.lowercased() == "f" || key.characters == "." { return model.favoriteKey() }
             // G opens the grid of all shots, and closes it.
             if key.characters.lowercased() == "g" { return model.toggleGrid() }
-            // On the live picture, = and - zoom in and out a step, and 0 goes back to the whole picture.
+            // On the live picture, = and - zoom in and out a step, and 0 goes back to 1×.
             if model.canZoom {
                 switch key.characters {
                 // "+" is the plus key of a number pad. Shift and = is left alone, like every key with Shift held.

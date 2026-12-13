@@ -15,14 +15,19 @@ final class CameraModel {
         case failed(String)
     }
 
-    /// The system-wide video effects, which only the user can switch, in Control Center.
+    /// The system-wide video effects. Portrait and Studio Light can only be switched in the menu bar's video
+    /// menu. Center Stage can be switched there and in Booth, and it is one setting: both switches show it.
     struct SystemEffects: Equatable {
         var centerStageSupported = false
+        /// The Center Stage setting itself. This is what a switch shows.
         var centerStage = false
+        /// Whether Center Stage is framing this camera's picture right now. It follows the setting a moment
+        /// later, so a switch that showed this would show the state from before the last change.
+        var centerStageActive = false
         var portrait = false
         var studioLight = false
 
-        var anyActive: Bool { centerStage || portrait || studioLight }
+        var anyActive: Bool { centerStage || centerStageActive || portrait || studioLight }
     }
 
     private(set) var status: Status = .starting
@@ -82,15 +87,32 @@ final class CameraModel {
         }
     }
 
-    /// How far the picture is zoomed in, from 1 for the whole picture to `ShotZoom.range.upperBound`.
-    /// The zoom is made on every frame, like the cut, so what is saved is what the preview shows.
-    /// It is not remembered: Booth always opens on the whole picture, so a zoom left on never surprises later.
+    /// How far the picture is zoomed, within `zoomScale`. 1 is the camera's usual whole picture.
+    ///
+    /// With an iPhone the phone's own lenses do the zooming (`usesLensZoom`), and the value is the camera's:
+    /// Booth shows what the camera is set to and sets it when the zoom is changed here. With any other camera
+    /// Booth enlarges the middle of every frame, and always opens on the whole picture.
     var zoom: CGFloat = 1 {
         didSet {
             guard zoom != oldValue else { return }
-            engine.setZoom(zoom)
+            engine.setZoom(enlargement)
+            if usesLensZoom, !isAdoptingLens { sendLens() }
         }
     }
+
+    /// True while the camera's own lenses do the zooming.
+    private(set) var usesLensZoom = false
+    /// True if the camera can also switch to an ultra wide lens, for a picture wider than its usual one.
+    private(set) var lensHasUltraWide = false
+
+    /// How far out and in the zoom goes with the live camera.
+    var zoomScale: ShotZoom.Scale { usesLensZoom && lensHasUltraWide ? .wide : .standard }
+
+    /// The part of the zoom Booth does itself by enlarging the picture: all of it, unless the lenses zoom.
+    var enlargement: CGFloat { usesLensZoom ? 1 : zoom }
+
+    /// Called when the zoom was taken over from the camera, and not set here.
+    @ObservationIgnored var onZoomAdopted: ((CGFloat) -> Void)?
 
     /// The shapes on offer for the live camera. The shape the camera already has is listed once, as the whole picture.
     var ratioChoices: [ShotRatio] { ShotRatio.choices(for: sourceSize) }
@@ -123,6 +145,13 @@ final class CameraModel {
     private var rotationObservation: NSKeyValueObservation?
     private var formatObservation: NSKeyValueObservation?
     private var rotationWatchedID: String?
+    private var lensObserver: NamedKeyObserver?
+    private var effectsObserver: NamedKeyObserver?
+    private var isAdoptingLens = false
+    private var lensSendTask: Task<Void, Never>?
+    private var lensSettleTask: Task<Void, Never>?
+    private var lastLensWrite = Date.distantPast
+    private let lensQueue = DispatchQueue(label: "com.pats.booth.lens", qos: .userInitiated)
 
     private enum Keys {
         static let choice = "cameraChoice"
@@ -241,6 +270,84 @@ final class CameraModel {
             let size = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             Log.capture.notice("camera format: \(size.width)x\(size.height)")
         }
+        // The effects come into force on the camera a moment after their switches change. Booth reads them
+        // again when they do.
+        effectsObserver = NamedKeyObserver(object: device, keyPaths: ["centerStageActive", "portraitEffectActive", "studioLightActive"]) { [weak self] in
+            Task { @MainActor in self?.refreshSystemEffects() }
+        }
+        // The lens and its zoom can also be changed from the video menu in the menu bar. Booth follows.
+        lensObserver = NamedKeyObserver(object: device, keyPaths: ["videoZoomFactor", "manualFramingDeviceType"]) { [weak self] in
+            Task { @MainActor in self?.lensChangedElsewhere() }
+        }
+    }
+
+    // MARK: Lens zoom
+
+    /// Reads which lens the camera is on and how far it is zoomed, and takes that as Booth's zoom.
+    /// With a camera that has no lens to set, or with Center Stage framing the picture, Booth zooms by enlarging.
+    private func refreshLens() {
+        guard !isDemo, let id = activeCameraID, let device = AVCaptureDevice(uniqueID: id),
+              BoothLens.isOffered(by: device), !systemEffects.centerStage, !device.isCenterStageActive else {
+            if usesLensZoom {
+                usesLensZoom = false
+                lensHasUltraWide = false
+                adoptZoom(1)
+                Log.capture.notice("lens: not on offer now, zoom is Booth's own")
+            }
+            return
+        }
+        let lens = BoothLens.lens(of: device)
+        let factor = BoothLens.zoomFactor(of: device)
+        guard lens > 0, factor > 0 else { return }
+        if !usesLensZoom {
+            Log.capture.notice("lens: on offer, ultra wide \(BoothLens.hasUltraWideLens(device) ? "yes" : "no", privacy: .public)")
+        }
+        usesLensZoom = true
+        lensHasUltraWide = BoothLens.hasUltraWideLens(device)
+        let setting = ShotZoom.LensSetting(ultraWide: lens == 2, factor: CGFloat(factor))
+        adoptZoom(ShotZoom.clamped(ShotZoom.zoom(for: setting), in: zoomScale))
+    }
+
+    private func adoptZoom(_ value: CGFloat) {
+        isAdoptingLens = true
+        zoom = value
+        isAdoptingLens = false
+        engine.setZoom(enlargement)
+        onZoomAdopted?(value)
+    }
+
+    /// The camera reported a new lens or zoom. Right after Booth's own change that is only an echo, and a
+    /// late one would undo a pinch still in progress, so it is left to the read that follows every change.
+    private func lensChangedElsewhere() {
+        guard Date().timeIntervalSince(lastLensWrite) > 1 else { return }
+        refreshLens()
+    }
+
+    /// Asks the camera for the lens and zoom that `zoom` stands for. Changes that come faster than the
+    /// camera can take them, as in a pinch, are sent as one, with the latest value.
+    private func sendLens() {
+        lastLensWrite = Date()
+        guard lensSendTask == nil else { return }
+        lensSendTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            guard let self else { return }
+            self.lensSendTask = nil
+            guard self.usesLensZoom, let id = self.activeCameraID, let device = AVCaptureDevice(uniqueID: id) else { return }
+            let zoom = self.zoom
+            let setting = ShotZoom.lensSetting(for: zoom, hasUltraWide: self.lensHasUltraWide)
+            self.lastLensWrite = Date()
+            self.lensQueue.async {
+                let done = BoothLens.setLens(setting.ultraWide ? 2 : 1, zoomFactor: Double(setting.factor), device: device)
+                Log.capture.notice("lens: asked for \(ShotZoom.label(zoom), privacy: .public), \(setting.ultraWide ? "ultra wide" : "main", privacy: .public) lens at \(Double(setting.factor)), \(done ? "done" : "refused", privacy: .public)")
+            }
+            // Once the changes stop, read what the camera really ended up with.
+            self.lensSettleTask?.cancel()
+            self.lensSettleTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard let self, !Task.isCancelled, self.lensSendTask == nil else { return }
+                self.refreshLens()
+            }
+        }
     }
 
     // MARK: Picking
@@ -290,6 +397,9 @@ final class CameraModel {
         })
         observations.append(audio.observe(\.devices, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.refreshMicrophones() }
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshFromSystem() }
         })
         classObserver = DeviceClassObserver { [weak self] keyPath in
             Task { @MainActor in
@@ -374,6 +484,7 @@ final class CameraModel {
                 self.status = .running
             }
             self.refreshSystemEffects()
+            self.refreshLens()
         }
     }
 
@@ -392,17 +503,28 @@ final class CameraModel {
             systemEffects = SystemEffects()
             return
         }
+        let supported = device.activeFormat.isCenterStageSupported
         let effects = SystemEffects(
-            centerStageSupported: device.activeFormat.isCenterStageSupported,
-            centerStage: device.isCenterStageActive,
+            centerStageSupported: supported,
+            centerStage: supported && AVCaptureDevice.isCenterStageEnabled,
+            centerStageActive: device.isCenterStageActive,
             portrait: device.isPortraitEffectActive,
             studioLight: device.isStudioLightActive
         )
+        guard effects != systemEffects else { return }
         // Center Stage reframes the picture by itself, so the log says when it is on.
-        if effects != systemEffects {
-            Log.capture.notice("video effects: center stage \(effects.centerStage ? "on" : "off"), portrait \(effects.portrait ? "on" : "off"), studio light \(effects.studioLight ? "on" : "off")")
-        }
+        Log.capture.notice("video effects: center stage \(effects.centerStage ? "on" : "off", privacy: .public) (framing \(effects.centerStageActive ? "yes" : "no", privacy: .public)), portrait \(effects.portrait ? "on" : "off", privacy: .public), studio light \(effects.studioLight ? "on" : "off", privacy: .public)")
         systemEffects = effects
+        // Center Stage frames the picture itself, so the lenses are not Booth's to set while it is on.
+        refreshLens()
+    }
+
+    /// Reads the effects and the lens again. Both can be changed in the menu bar's video menu while Booth is
+    /// in the background.
+    func refreshFromSystem() {
+        guard !isDemo, isStarted else { return }
+        refreshSystemEffects()
+        refreshLens()
     }
 
     // MARK: Demo
@@ -426,6 +548,38 @@ final class CameraModel {
 
     func demoSetWide(_ wide: Bool) {
         demoFeed?.isWide = wide
+    }
+}
+
+/// Watches properties of one object by name, for the ones that have no Swift key path.
+private final class NamedKeyObserver: NSObject {
+    private let object: NSObject
+    private let keyPaths: [String]
+    private let handler: @Sendable () -> Void
+
+    init(object: NSObject, keyPaths: [String], handler: @escaping @Sendable () -> Void) {
+        self.object = object
+        // A yes-or-no property named "active" is read with "isActive".
+        self.keyPaths = keyPaths.filter { key in
+            let isForm = "is" + key.prefix(1).uppercased() + key.dropFirst()
+            return object.responds(to: NSSelectorFromString(key)) || object.responds(to: NSSelectorFromString(isForm))
+        }
+        self.handler = handler
+        super.init()
+        for keyPath in self.keyPaths {
+            object.addObserver(self, forKeyPath: keyPath, options: [.new], context: nil)
+        }
+    }
+
+    deinit {
+        for keyPath in keyPaths {
+            object.removeObserver(self, forKeyPath: keyPath)
+        }
+    }
+
+    // swiftlint:disable:next block_based_kvo
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        handler()
     }
 }
 

@@ -3,6 +3,17 @@
 A photo booth for the Mac, built to replace Photo Booth. It takes photos, four-shot strips and videos from any camera,
 uses an iPhone through Continuity Camera, and keeps its shots in the Photos app.
 
+![Booth's window: the live picture with its zoom steps, the filmstrip of recent shots, and the capture controls](docs/screenshots/camera.png)
+
+| | |
+|:-:|:-:|
+| ![The effects shelf under the live picture, each effect shown live](docs/screenshots/effects.png) | ![The camera picker: Automatic, three cameras, the microphone, Mirror and Center Stage](docs/screenshots/camera-picker.png) |
+| Effects, each shown live | The camera picker |
+| ![A four-shot strip in a two by two layout, opened from the filmstrip](docs/screenshots/strip.png) | ![The grid of all shots, with photos in several shapes, two strips and a video](docs/screenshots/all-shots.png) |
+| A four-shot strip | All shots |
+
+The pictures are from [demo mode](#demo-mode), which draws a stand-in picture in place of a camera.
+
 Needs macOS 26 or later.
 
 ## Build and run
@@ -45,13 +56,21 @@ the camera's picture, so the other shapes have fewer pixels: from an iPhone's 19
 1080×1080 and 4:5 is 864×1080. The preview takes the same shape, and photos, strips and videos are saved in it. The
 shape cannot be changed during a countdown, a strip or a recording.
 
-**Zoom.** The steps on the bottom edge of the live picture zoom in to 1.5×, 2× or 3×. The = and - keys step in and
-out, 0 goes back to the whole picture, and a pinch on the trackpad sets any zoom in between. This is Booth's own zoom:
-macOS publishes no way for a Mac app to move an iPhone's lens, so Booth enlarges the middle of the picture. It adds no detail. At 2× a
-shot holds a quarter of the camera's pixels, stretched back to the full size, so what is saved keeps the size it
-would have had. There is no zooming out, because Booth has no picture beyond the edge of what the camera sends.
-(For a wider view from an iPhone, the video menu in the Mac's menu bar has the system's own framing controls.) Zoom can change
-during a countdown or a recording.
+**Zoom.** The steps on the bottom edge of the live picture set the zoom. The = and - keys step in and out, 0 goes
+back to 1×, and a pinch on the trackpad sets any zoom in between. Zoom can change during a countdown or a recording.
+
+With an iPhone, Booth asks the phone to zoom with its own lenses, so the picture stays sharp. The steps are 0.5×, 1×,
+2× and 3×. 0.5× is the phone's ultra wide lens, which shows more than the usual picture. The lens and the zoom belong
+to the camera, not to Booth: other apps that use the phone as a camera get the same picture, the video menu in the
+Mac's menu bar shows the same setting, and it stays as it was left. macOS does not publish these controls for Mac
+apps, so Booth calls them by name (`Booth/Camera/LensBridge.m`), and a macOS update could take them away. Booth would
+then zoom an iPhone the way it zooms any other camera. It also does that while Center Stage is on, because Center Stage
+frames the picture itself.
+
+With any other camera the steps are 1×, 1.5×, 2× and 3×, and the zoom is Booth's own: it enlarges the middle of the
+picture. That adds no detail. At 2× a shot holds a quarter of the camera's pixels, stretched back to the full size, so
+what is saved keeps the size it would have had. There is no zooming out, because Booth has no picture beyond the edge
+of what the camera sends.
 
 **An iPhone turned upright.** An iPhone standing upright sends a closer picture than one lying on its side, and it
 can keep sending the closer one after it is turned back. Camera › Restart Camera (Shift-Command-R) lets go of the

@@ -180,6 +180,12 @@ final class AppModel {
         sounds.isEnabled = soundsEnabled
         camera.isVideoMode = mode == .video
         zoomTarget = camera.zoom
+        // The camera's own zoom can be set outside Booth. The buttons follow it.
+        camera.onZoomAdopted = { [weak self] zoom in
+            guard let self, self.zoomTarget != zoom else { return }
+            self.zoomTask?.cancel()
+            self.zoomTarget = zoom
+        }
     }
 
     // MARK: Lifecycle
@@ -444,15 +450,21 @@ final class AppModel {
     /// Whether the zoom can be changed now: the live picture is on screen and frames are coming in.
     var canZoom: Bool { isLive && camera.hasFrames }
 
-    /// Glides the live picture to `value`. Zoom may change at any time, during a countdown or a recording too,
+    /// Takes the live picture to `value`. Zoom may change at any time, during a countdown or a recording too,
     /// because it never changes the size of what is saved.
     func zoom(to value: CGFloat) {
         guard canZoom else { return }
-        let target = ShotZoom.clamped(value)
+        let scale = camera.zoomScale
+        let target = ShotZoom.clamped(value, in: scale)
         zoomTarget = target
         zoomTask?.cancel()
         let start = camera.zoom
         guard start != target else { return }
+        // A camera that zooms with its own lenses is told where to go once. Booth's own enlarging glides there.
+        if camera.usesLensZoom {
+            camera.zoom = target
+            return
+        }
         zoomTask = Task { [weak self] in
             let steps = 12
             for step in 1...steps {
@@ -470,7 +482,7 @@ final class AppModel {
     func setZoom(_ value: CGFloat) {
         guard canZoom else { return }
         zoomTask?.cancel()
-        let zoom = ShotZoom.clamped(value)
+        let zoom = ShotZoom.clamped(value, in: camera.zoomScale)
         zoomTarget = zoom
         camera.zoom = zoom
     }
@@ -479,7 +491,7 @@ final class AppModel {
     @discardableResult
     func zoomStep(_ presses: Int) -> Bool {
         guard canZoom else { return false }
-        zoom(to: ShotZoom.stepped(zoomTarget, by: presses))
+        zoom(to: ShotZoom.stepped(zoomTarget, by: presses, in: camera.zoomScale))
         return true
     }
 
@@ -653,7 +665,7 @@ final class AppModel {
             let mirrored = camera.mirrorsOutput
             let effect = camera.effect
             let ratio = camera.shotRatio
-            let zoom = camera.zoom
+            let zoom = camera.enlargement
             if let data = try? await camera.engine.capturePhoto() {
                 let image = await Task.detached(priority: .userInitiated) {
                     StillProcessor.image(fromPhotoData: data, mirrored: mirrored, effect: effect, ratio: ratio, zoom: zoom)

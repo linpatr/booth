@@ -28,6 +28,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pats.booth
         PRODUCT_NAME: Booth
         CODE_SIGN_ENTITLEMENTS: Booth/Support/Booth.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Booth/Support/Booth-Bridging-Header.h
     info:
       path: Booth/Support/Info.plist
       properties:

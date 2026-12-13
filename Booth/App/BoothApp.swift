@@ -120,13 +120,13 @@ struct BoothCommands: Commands {
             // =, - and 0. The window catches these keys itself when it is in front (see KeyCatcher).
             Button("Zoom In") { model.zoomStep(1) }
                 .keyboardShortcut("=", modifiers: [])
-                .disabled(!model.canZoom || model.zoomTarget >= ShotZoom.range.upperBound)
+                .disabled(!model.canZoom || model.zoomTarget >= model.camera.zoomScale.range.upperBound)
             Button("Zoom Out") { model.zoomStep(-1) }
                 .keyboardShortcut("-", modifiers: [])
-                .disabled(!model.canZoom || model.zoomTarget <= ShotZoom.range.lowerBound)
+                .disabled(!model.canZoom || model.zoomTarget <= model.camera.zoomScale.range.lowerBound)
             Button("Reset Zoom") { model.zoom(to: 1) }
                 .keyboardShortcut("0", modifiers: [])
-                .disabled(!model.canZoom || model.zoomTarget <= ShotZoom.range.lowerBound)
+                .disabled(!model.canZoom || model.zoomTarget == 1)
 
             Divider()
 

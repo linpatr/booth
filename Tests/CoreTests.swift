@@ -678,3 +678,61 @@ final class ShotZoomTests: XCTestCase {
         XCTAssertTrue(isGreen(pixel(mirrored, x: 1919 - 1480, y: 700)))
     }
 }
+
+final class LensZoomTests: XCTestCase {
+    func testTheWideScaleStartsAtTheUltraWideLens() {
+        let wide = ShotZoom.Scale.wide
+        XCTAssertEqual(wide.range, 0.5...3)
+        XCTAssertEqual(wide.presets.first, wide.range.lowerBound)
+        XCTAssertEqual(wide.presets.last, wide.range.upperBound)
+        XCTAssertEqual(wide.presets, wide.presets.sorted())
+        XCTAssertTrue(wide.presets.contains(1))
+        XCTAssertEqual(ShotZoom.clamped(0.2, in: wide), 0.5)
+        XCTAssertEqual(ShotZoom.clamped(0.74, in: wide), 0.74, accuracy: 0.0001)
+        XCTAssertEqual(ShotZoom.clamped(9, in: wide), 3)
+        // The standard scale never goes below the whole picture.
+        XCTAssertEqual(ShotZoom.clamped(0.5), 1)
+        XCTAssertEqual(ShotZoom.clamped(.nan, in: wide), 1)
+    }
+
+    func testKeysStepThroughTheWideScale() {
+        let wide = ShotZoom.Scale.wide
+        XCTAssertEqual(ShotZoom.stepped(1, by: -1, in: wide), 0.5)
+        XCTAssertEqual(ShotZoom.stepped(0.5, by: -1, in: wide), 0.5)
+        XCTAssertEqual(ShotZoom.stepped(0.5, by: 1, in: wide), 1)
+        XCTAssertEqual(ShotZoom.stepped(0.7, by: 1, in: wide), 1)
+        XCTAssertEqual(ShotZoom.stepped(0.7, by: -1, in: wide), 0.5)
+        XCTAssertEqual(ShotZoom.stepped(1, by: 1, in: wide), 2)
+        XCTAssertEqual(ShotZoom.stepped(0.5, by: 3, in: wide), 3)
+        XCTAssertEqual(ShotZoom.preset(holding: 0.5, in: wide), 0.5)
+        XCTAssertEqual(ShotZoom.preset(holding: 0.9, in: wide), 0.5)
+        XCTAssertEqual(ShotZoom.preset(holding: 1.6, in: wide), 1)
+        XCTAssertEqual(ShotZoom.label(0.5), "0.5×")
+        XCTAssertEqual(ShotZoom.label(0.74), "0.7×")
+    }
+
+    func testBelowOneTheUltraWideLensIsAsked() {
+        // The ultra wide lens at its whole picture is 0.5×, and it zooms to reach anything up to 1×.
+        XCTAssertEqual(ShotZoom.lensSetting(for: 0.5, hasUltraWide: true), .init(ultraWide: true, factor: 1))
+        XCTAssertEqual(ShotZoom.lensSetting(for: 0.75, hasUltraWide: true), .init(ultraWide: true, factor: 1.5))
+        XCTAssertEqual(ShotZoom.lensSetting(for: 0.1, hasUltraWide: true), .init(ultraWide: true, factor: 1))
+        // From 1× up, the main lens.
+        XCTAssertEqual(ShotZoom.lensSetting(for: 1, hasUltraWide: true), .init(ultraWide: false, factor: 1))
+        XCTAssertEqual(ShotZoom.lensSetting(for: 2, hasUltraWide: true), .init(ultraWide: false, factor: 2))
+        XCTAssertEqual(ShotZoom.lensSetting(for: 7, hasUltraWide: true), .init(ultraWide: false, factor: 3))
+        // A camera with one lens is never asked for another.
+        XCTAssertEqual(ShotZoom.lensSetting(for: 0.5, hasUltraWide: false), .init(ultraWide: false, factor: 1))
+        XCTAssertEqual(ShotZoom.lensSetting(for: 2.5, hasUltraWide: false), .init(ultraWide: false, factor: 2.5))
+    }
+
+    func testALensSettingReadsBackAsTheZoomThatAskedForIt() {
+        for zoom in stride(from: CGFloat(0.5), through: 3, by: 0.05) {
+            let setting = ShotZoom.lensSetting(for: zoom, hasUltraWide: true)
+            XCTAssertGreaterThanOrEqual(setting.factor, 1)
+            XCTAssertEqual(ShotZoom.zoom(for: setting), ShotZoom.clamped(zoom, in: .wide), accuracy: 0.006, "\(zoom)")
+        }
+        // A setting made elsewhere: the ultra wide lens zoomed to 4 shows what the main lens shows at 2×.
+        XCTAssertEqual(ShotZoom.zoom(for: .init(ultraWide: true, factor: 4)), 2)
+        XCTAssertEqual(ShotZoom.zoom(for: .init(ultraWide: false, factor: 1)), 1)
+    }
+}

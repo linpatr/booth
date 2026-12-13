@@ -168,9 +168,10 @@ private struct ZoomControl: View {
 
     var body: some View {
         let zoom = model.zoomTarget
-        let current = ShotZoom.preset(holding: zoom)
+        let scale = model.camera.zoomScale
+        let current = ShotZoom.preset(holding: zoom, in: scale)
         HStack(spacing: 3) {
-            ForEach(ShotZoom.presets, id: \.self) { preset in
+            ForEach(scale.presets, id: \.self) { preset in
                 let isCurrent = preset == current
                 Button {
                     model.zoom(to: preset)
@@ -191,7 +192,9 @@ private struct ZoomControl: View {
         .padding(4)
         .glassEffect(.regular, in: .capsule)
         .animation(.snappy(duration: 0.2), value: current)
-        .help("Zoom in on the middle of the picture. The = and - keys step in and out, and 0 shows the whole picture.")
+        .help(model.camera.usesLensZoom
+            ? "Zoom with the camera's own lenses. The = and - keys step in and out, and 0 goes back to 1×."
+            : "Zoom in on the middle of the picture. The = and - keys step in and out, and 0 shows the whole picture.")
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
         .accessibilityValue(ShotZoom.label(zoom))
