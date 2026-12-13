@@ -61,6 +61,7 @@ final class AppModel {
     }
 
     static let timerChoices = [0, 3, 5, 10]
+    static let gridRowHeights: ClosedRange<CGFloat> = 90...340
     static let shotsPerStrip = 4
 
     let camera: CameraModel
@@ -106,6 +107,24 @@ final class AppModel {
     /// The shot shown in place of the live preview, if any.
     var selectedID: LibraryItem.ID?
 
+    /// Whether the grid of all shots has taken the place of the camera. It stays true while a shot opened
+    /// from the grid is being looked at, so that Escape goes back to the grid and not to the camera.
+    private(set) var showsGrid = false
+
+    /// The shot marked with a ring in the grid: the one the arrow keys have reached, or the one last looked at.
+    private(set) var gridCursorID: LibraryItem.ID?
+
+    /// How tall a row of the grid aims to be, in points. The size slider and a pinch change it.
+    var gridRowHeight: CGFloat {
+        didSet { defaults.set(Double(gridRowHeight), forKey: Keys.gridRowHeight) }
+    }
+
+    /// The dates of the shots on screen in the grid, shown as the window's title while the grid is open.
+    var gridTitle = ""
+
+    /// The grid's rows as it last laid them out, so the up and down arrows know what is above and below a shot.
+    @ObservationIgnored var gridRows: [ShotGridLayout.Row] = []
+
     private(set) var phase: Phase = .idle
     private(set) var stripShotsTaken = 0
     private(set) var recordingStarted: Date?
@@ -127,6 +146,7 @@ final class AppModel {
         static let highResolution = "highResolutionStills"
         static let stripLayout = "stripLayout"
         static let sounds = "sounds"
+        static let gridRowHeight = "gridRowHeight"
     }
 
     init() {
@@ -151,6 +171,8 @@ final class AppModel {
         highResolutionStills = defaults.object(forKey: Keys.highResolution) as? Bool ?? true
         stripLayout = StripLayout(rawValue: defaults.string(forKey: Keys.stripLayout) ?? "") ?? .strip
         soundsEnabled = defaults.object(forKey: Keys.sounds) as? Bool ?? true
+        let rowHeight = CGFloat(defaults.object(forKey: Keys.gridRowHeight) as? Double ?? 150)
+        gridRowHeight = min(max(rowHeight, Self.gridRowHeights.lowerBound), Self.gridRowHeights.upperBound)
         sounds.isEnabled = soundsEnabled
         camera.isVideoMode = mode == .video
     }
@@ -184,6 +206,26 @@ final class AppModel {
 
     var isViewing: Bool { selectedItem != nil }
 
+    /// The grid is on screen: it is open, and no shot is open over it.
+    var isBrowsing: Bool { showsGrid && !isViewing }
+
+    /// The camera's picture is on screen, and not a shot or the grid.
+    var isLive: Bool { !showsGrid && !isViewing }
+
+    var gridCursorItem: LibraryItem? {
+        guard let gridCursorID else { return nil }
+        return library.items.first { $0.id == gridCursorID }
+    }
+
+    /// The shots in the order the grid shows them: oldest first, so the newest is at the bottom, as in Photos.
+    /// The filmstrip runs the other way, newest first.
+    var gridItems: [LibraryItem] { library.items.reversed() }
+
+    /// The shot that Favorite, Copy, Show and Delete act on: the one being looked at, or the one marked in the grid.
+    var targetItem: LibraryItem? {
+        selectedItem ?? (isBrowsing ? gridCursorItem : nil)
+    }
+
     var isBusy: Bool { phase != .idle }
 
     func select(_ item: LibraryItem?) {
@@ -196,8 +238,11 @@ final class AppModel {
 
     /// Space is a second shutter key: it takes the photo, starts the strip, starts and stops a recording.
     /// While a video is being looked at, it plays and pauses that video instead, as Space does everywhere on a Mac.
+    /// In the grid it opens the marked shot, as it does in Photos.
     func space() {
-        if selectedItem?.kind == .video, let player = viewerPlayer {
+        if isBrowsing, let item = gridCursorItem {
+            open(item)
+        } else if selectedItem?.kind == .video, let player = viewerPlayer {
             if player.timeControlStatus == .paused {
                 if let end = player.currentItem?.duration, end.isNumeric, player.currentTime() >= end {
                     player.seek(to: .zero)
@@ -216,32 +261,128 @@ final class AppModel {
     @discardableResult
     func switchMode(to mode: Mode) -> Bool {
         guard !isBusy else { return false }
-        if selectedID != nil { backToCamera() }
+        if !isLive { backToCamera() }
         withAnimation(.snappy(duration: 0.3)) { self.mode = mode }
         return true
     }
 
+    /// Leaves the shot being looked at, and the grid, for the live camera.
     func backToCamera() {
+        withAnimation(.smooth(duration: 0.3)) {
+            selectedID = nil
+            showsGrid = false
+        }
+        gridCursorID = nil
+    }
+
+    /// Stops looking at a shot. A shot opened from the grid goes back to the grid, where it is left marked.
+    /// Any other goes back to the camera.
+    func closeViewer() {
+        if showsGrid, let selectedID { gridCursorID = selectedID }
         withAnimation(.smooth(duration: 0.3)) { selectedID = nil }
     }
 
-    /// Moves through the filmstrip. From the live preview, stepping forward opens the newest shot.
+    /// Moves through the shots, as the left and right arrows do. From the live preview, stepping forward opens
+    /// the newest shot. In the grid, it moves the ring left or right, and there right is toward the newest.
     func step(_ offset: Int) {
         guard !isBusy, !library.items.isEmpty else { return }
+        if isBrowsing {
+            moveGridCursor(by: offset)
+            return
+        }
         guard let current = selectedItem, let index = library.items.firstIndex(of: current) else {
             if offset > 0 { select(library.items.first) }
             return
         }
         let next = index + offset
         if next < 0 {
-            backToCamera()
+            // Before the newest shot comes the camera. A shot opened from the grid stays where it is.
+            if !showsGrid { backToCamera() }
         } else if next < library.items.count {
             select(library.items[next])
         }
     }
 
+    // MARK: The grid of all shots
+
+    /// Opens the grid of all shots, or leaves it. Says whether it did anything.
+    @discardableResult
+    func toggleGrid() -> Bool {
+        guard !isBusy else { return false }
+        if isBrowsing {
+            backToCamera()
+        } else if isViewing, showsGrid {
+            closeViewer()
+        } else {
+            // From a shot opened in the filmstrip, the grid opens with that shot marked.
+            gridCursorID = selectedItem?.id
+            withAnimation(.smooth(duration: 0.3)) {
+                showsGrid = true
+                selectedID = nil
+            }
+        }
+        return true
+    }
+
+    /// Opens a shot from the grid.
+    func open(_ item: LibraryItem) {
+        guard !isBusy else { return }
+        gridCursorID = item.id
+        withAnimation(.smooth(duration: 0.3)) { selectedID = item.id }
+    }
+
+    /// Moves the grid's ring to the shot before or after, in the grid's order. With no ring yet, it starts on
+    /// the newest shot, the last one in the grid.
+    func moveGridCursor(by offset: Int) {
+        let items = gridItems
+        guard isBrowsing, !items.isEmpty else { return }
+        guard let index = items.firstIndex(where: { $0.id == gridCursorID }) else {
+            gridCursorID = items[items.count - 1].id
+            return
+        }
+        gridCursorID = items[min(max(index + offset, 0), items.count - 1)].id
+    }
+
+    /// Moves the grid's ring to the shot above or below. With no ring yet, it starts on the newest shot.
+    func moveGridCursor(rows offset: Int) {
+        let items = gridItems
+        guard isBrowsing, !items.isEmpty else { return }
+        guard let index = items.firstIndex(where: { $0.id == gridCursorID }) else {
+            gridCursorID = items[items.count - 1].id
+            return
+        }
+        let next = ShotGridLayout.index(from: index, movingRows: offset, in: gridRows, spacing: Metrics.gridSpacing)
+        if let next, items.indices.contains(next) { gridCursorID = items[next].id }
+    }
+
+    /// Makes the shots in the grid larger or smaller by a factor.
+    func zoomGrid(by factor: CGFloat) {
+        let heights = Self.gridRowHeights
+        gridRowHeight = min(max(gridRowHeight * factor, heights.lowerBound), heights.upperBound)
+    }
+
     func toggleFavorite(_ item: LibraryItem) {
-        Task { await library.toggleFavorite(item) }
+        Task {
+            switch await library.toggleFavorite(item) {
+            case true?: show("Added to Favorites", symbol: "heart.fill")
+            case false?: show("Removed from Favorites", symbol: "heart.slash.fill")
+            case nil: show("Couldn't change that shot.", symbol: "exclamationmark.triangle.fill")
+            }
+        }
+    }
+
+    /// The F key: favorites the shot being looked at (or marked in the grid), or takes it out of Favorites.
+    /// Says whether there was a shot to act on, so the key goes on to the system when there was not.
+    @discardableResult
+    func favoriteKey() -> Bool {
+        guard let item = targetItem else { return false }
+        if item.isInPhotos {
+            toggleFavorite(item)
+        } else {
+            // Favorites are a Photos feature. A file in Pictures › Booth has nowhere to keep the mark.
+            show("Favorites need your shots kept in Photos.", symbol: "heart.slash")
+        }
+        return true
     }
 
     func delete(_ item: LibraryItem) {
@@ -249,9 +390,10 @@ final class AppModel {
         let index = items.firstIndex(of: item)
         Task {
             guard await library.delete(item) else { return }
-            guard selectedID == item.id else { return }
             // Step to the neighbor, so deleting several in a row is one key press each.
             let neighbor = index.flatMap { i in items.indices.contains(i + 1) ? items[i + 1] : (i > 0 ? items[i - 1] : nil) }
+            if gridCursorID == item.id { gridCursorID = neighbor?.id }
+            guard selectedID == item.id else { return }
             withAnimation(.smooth(duration: 0.3)) { selectedID = neighbor?.id }
         }
     }
@@ -271,9 +413,10 @@ final class AppModel {
                 show("Couldn't copy that shot.", symbol: "exclamationmark.triangle.fill")
                 return
             }
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.writeObjects([url as NSURL])
+            // A photo is copied as its file and as a picture, so it pastes into apps that take either.
+            // Making the picture form is kept off the main thread.
+            let png = item.kind == .photo ? await Task.detached { ShotClipboard.pngData(ofImageAt: url) }.value : nil
+            ShotClipboard.write(fileAt: url, png: png, to: .general)
             show("Copied", symbol: "doc.on.doc.fill")
         }
     }
@@ -282,7 +425,7 @@ final class AppModel {
 
     /// The one big button. What it does depends on what is happening.
     func shutter() {
-        if selectedID != nil {
+        if selectedID != nil || showsGrid {
             backToCamera()
             return
         }
@@ -304,14 +447,15 @@ final class AppModel {
         captureTask?.cancel()
     }
 
-    /// Backs out of whatever is in the way: a countdown, then a shot being looked at, then the effects shelf.
-    /// Backs out of whatever is in the way: a countdown, a shot being looked at, the effects shelf.
+    /// Backs out of whatever is in the way: a countdown, a shot being looked at, the grid, the effects shelf.
     /// Says whether there was anything to back out of, so that Escape can go on to the system when there was not.
     @discardableResult
     func escape() -> Bool {
         if case .countdown = phase {
             cancelCapture()
         } else if selectedID != nil {
+            closeViewer()
+        } else if showsGrid {
             backToCamera()
         } else if shelf == .effects {
             withAnimation(.smooth(duration: 0.35)) { shelf = .filmstrip }
@@ -511,6 +655,8 @@ final class AppModel {
     private func modeChanged() {
         cancelCapture()
         selectedID = nil
+        showsGrid = false
+        gridCursorID = nil
         camera.isVideoMode = mode == .video
         camera.demoSetWide(mode == .video)
         if mode == .video {

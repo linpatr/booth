@@ -13,6 +13,10 @@ enum Metrics {
     static let shelfPadding: CGFloat = 7
     static let controlHeight: CGFloat = 72
     static let iconButton: CGFloat = 46
+    /// The grid of all shots: the gap between shots, the space at its sides, and the corners of a shot.
+    static let gridSpacing: CGFloat = 4
+    static let gridPadding: CGFloat = 14
+    static let gridTileRadius: CGFloat = 7
 
     /// The width a shelf needs to show `count` tiles without scrolling.
     static func shelfWidth(tiles count: Int, extra: CGFloat = 0) -> CGFloat {

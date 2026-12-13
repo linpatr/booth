@@ -30,7 +30,7 @@ struct StageView: View {
                 hub: model.camera.engine.hub,
                 role: .stage,
                 cornerRadius: Metrics.stageRadius,
-                isActive: !model.isViewing
+                isActive: model.isLive
             )
             .opacity(model.camera.hasFrames && !model.isViewing ? 1 : 0)
 
@@ -232,6 +232,8 @@ struct ViewerView: View {
                     .controlSize(.large)
             }
         }
+        // Right-click the picture for the same menu its filmstrip tile has.
+        .contextMenu { ShotMenu(item: item, model: model) }
         .task(id: item.cacheKey) {
             await load()
         }

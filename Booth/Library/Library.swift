@@ -61,7 +61,9 @@ final class Library {
         self.photosAvailable = photosAvailable
         self.folder = folder ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("Booth", isDirectory: true)
         keepsShotsInPhotos = defaults.object(forKey: Keys.keepInPhotos) as? Bool ?? true
-        thumbnailCache.countLimit = 600
+        // The grid asks for pictures far larger than the filmstrip's, so the cache is held to a size in bytes.
+        thumbnailCache.countLimit = 2000
+        thumbnailCache.totalCostLimit = 256 * 1024 * 1024
     }
 
     // MARK: Storage
@@ -173,11 +175,18 @@ final class Library {
 
     // MARK: Changing
 
-    func toggleFavorite(_ item: LibraryItem) async {
-        guard let asset = asset(for: item) else { return }
+    /// Flips a shot's favorite mark in Photos. Returns the new state, or nil when Photos did not make the change.
+    @discardableResult
+    func toggleFavorite(_ item: LibraryItem) async -> Bool? {
+        guard let asset = asset(for: item) else { return nil }
         let newValue = !asset.isFavorite
-        try? await PHPhotoLibrary.shared().performChanges {
-            PHAssetChangeRequest(for: asset).isFavorite = newValue
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest(for: asset).isFavorite = newValue
+            }
+            return newValue
+        } catch {
+            return nil
         }
     }
 
@@ -418,9 +427,19 @@ final class Library {
 
     // MARK: Pictures
 
+    private static func thumbnailKey(_ item: LibraryItem, _ size: CGSize) -> NSString {
+        "\(item.cacheKey)@\(Int(size.width))x\(Int(size.height))" as NSString
+    }
+
+    /// The small picture of the shot if it has already been made. A view that comes back on screen uses this
+    /// to show its picture at once, with no empty frame first.
+    func cachedThumbnail(for item: LibraryItem, size: CGSize) -> NSImage? {
+        thumbnailCache.object(forKey: Self.thumbnailKey(item, size))
+    }
+
     /// A small picture of the shot, cropped to fill `size` (in pixels).
     func thumbnail(for item: LibraryItem, size: CGSize) async -> NSImage? {
-        let key = "\(item.cacheKey)@\(Int(size.width))x\(Int(size.height))" as NSString
+        let key = Self.thumbnailKey(item, size)
         if let cached = thumbnailCache.object(forKey: key) { return cached }
         let image: NSImage?
         switch item.source {
@@ -430,7 +449,12 @@ final class Library {
             let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 1, representationTypes: .thumbnail)
             image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
         }
-        if let image { thumbnailCache.setObject(image, forKey: key) }
+        if let image {
+            // Four bytes a pixel. The picture's own pixel size is used, since it can differ from the size asked for.
+            let counted = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh } ?? 0
+            let pixels = counted > 0 ? counted : Int(size.width * size.height)
+            thumbnailCache.setObject(image, forKey: key, cost: max(pixels, 1) * 4)
+        }
         return image
     }
 

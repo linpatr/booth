@@ -49,9 +49,23 @@ one follows. A deleted shot goes to Recently Deleted in Photos. Without Photos, 
 to move those files into the album.
 
 **Looking at shots.** Click a shot in the filmstrip to see it large. The toolbar then has Favorite, Share, Show in
-Photos and Delete. The arrow keys step through shots, and Escape or the shutter goes back to the camera. While a shot
+Photos and Delete. The arrow keys step through shots, and Escape or the shutter goes back to the camera. F marks the
+open shot as a favorite, or takes the mark off (the period key does the same, as in Photos). While a shot
 is open the filmstrip keeps it in the middle, so with more shots than fit, its neighbors on both sides stay in view.
 Shots can be dragged out of the filmstrip into other apps.
+
+**All shots.** The grid button at the top right, or the G key, swaps the camera for a grid of every shot. There
+are no albums or groups, only the shots in date order: oldest at the top, newest at the bottom, as in Photos. The
+grid opens at the bottom, and the dates on screen show as the window's title. Each shot keeps its own shape, so a strip shows whole. Click a shot to see it large; Escape goes back to the
+grid, and Escape again (or the shutter, or G) goes back to the camera. The arrow keys move a ring from shot to shot
+and Space opens the ringed one. The slider at the bottom right sets how large the shots are drawn, and so do a pinch
+on the trackpad and Command-plus and Command-minus. With a shot ringed, the toolbar buttons, F, Command-C and Delete
+act on it.
+
+**Right-click.** Right-click the large picture, or any shot in the filmstrip or the grid, for Copy, Favorite, Share,
+Show in Photos and Delete. Copy (also Command-C) puts a photo on the clipboard as its file and as a picture, so it pastes
+into apps that take files, such as Finder and Messages, and into apps that only take pictures. A video is copied
+as its file.
 
 ## How photos are taken
 
@@ -77,7 +91,7 @@ Booth logs the sizes it sees and which of the two it saved:
 | --- | --- |
 | `Booth/App` | The app, its menus, and `AppModel`, which runs the countdown and each kind of capture. |
 | `Booth/Camera` | `CameraModel` (which cameras exist, which is live), `CaptureEngine` (the capture session, stills, recording), `FrameSurface` (the Metal preview). |
-| `Booth/Core` | Effects, the strip layout and file naming. No camera or UI, and covered by the tests. |
+| `Booth/Core` | Effects, the strip layout, the layout of the grid of all shots, file naming and what Copy puts on the clipboard. No camera or UI, and covered by the tests. |
 | `Booth/Library` | `Library`, which keeps shots in the Photos album or in the folder. |
 | `Booth/UI` | The SwiftUI views. |
 

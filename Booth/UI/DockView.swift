@@ -7,17 +7,21 @@ struct DockView: View {
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 10) {
-                Group {
-                    switch model.shelf {
-                    case .filmstrip:
-                        Filmstrip()
-                            .transition(.blurReplace)
-                    case .effects:
-                        EffectsTray()
-                            .transition(.blurReplace)
+                // The grid shows every shot already, so the shelf steps aside for it.
+                if !model.isBrowsing {
+                    Group {
+                        switch model.shelf {
+                        case .filmstrip:
+                            Filmstrip()
+                                .transition(.blurReplace)
+                        case .effects:
+                            EffectsTray()
+                                .transition(.blurReplace)
+                        }
                     }
+                    .frame(height: Metrics.shelfHeight)
+                    .transition(.blurReplace)
                 }
-                .frame(height: Metrics.shelfHeight)
 
                 ControlRow()
             }
@@ -47,76 +51,81 @@ struct ControlRow: View {
     private var options: some View {
         @Bindable var model = model
         return HStack(spacing: 10) {
-            if model.mode == .strip {
+            if model.isBrowsing {
+                GridSizeControl()
+                    .transition(.blurReplace)
+            } else {
+                if model.mode == .strip {
+                    Menu {
+                        Picker("Layout", selection: $model.stripLayout) {
+                            ForEach(StripLayout.allCases) { layout in
+                                Text("\(layout.name)   \(layout.dimensions)").tag(layout)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        StripLayoutGlyph(layout: model.stripLayout)
+                            .foregroundStyle(.primary)
+                            .frame(width: Metrics.iconButton, height: Metrics.iconButton)
+                            .contentShape(.circle)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("How the four shots are laid out on the sheet")
+                    .accessibilityLabel("Strip Layout")
+                    .accessibilityValue("\(model.stripLayout.name), \(model.stripLayout.dimensions)")
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+
                 Menu {
-                    Picker("Layout", selection: $model.stripLayout) {
-                        ForEach(StripLayout.allCases) { layout in
-                            Text("\(layout.name)   \(layout.dimensions)").tag(layout)
+                    Picker("Timer", selection: $model.timerSeconds) {
+                        ForEach(AppModel.timerChoices, id: \.self) { seconds in
+                            Text(seconds == 0 ? "Off" : "\(seconds) Seconds").tag(seconds)
                         }
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    StripLayoutGlyph(layout: model.stripLayout)
-                        .foregroundStyle(.primary)
-                        .frame(width: Metrics.iconButton, height: Metrics.iconButton)
-                        .contentShape(.circle)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                    GlassIconLabel(symbol: "timer", isOn: model.timerSeconds > 0)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("How the four shots are laid out on the sheet")
-                .accessibilityLabel("Strip Layout")
-                .accessibilityValue("\(model.stripLayout.name), \(model.stripLayout.dimensions)")
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-            }
-
-            Menu {
-                Picker("Timer", selection: $model.timerSeconds) {
-                    ForEach(AppModel.timerChoices, id: \.self) { seconds in
-                        Text(seconds == 0 ? "Off" : "\(seconds) Seconds").tag(seconds)
+                .overlay(alignment: .topTrailing) {
+                    if model.timerSeconds > 0 {
+                        CornerBadge(text: "\(model.timerSeconds)")
+                            .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .pickerStyle(.inline)
-            } label: {
-                GlassIconLabel(symbol: "timer", isOn: model.timerSeconds > 0)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .overlay(alignment: .topTrailing) {
-                if model.timerSeconds > 0 {
-                    CornerBadge(text: "\(model.timerSeconds)")
-                        .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .help("Countdown before the shot")
-            .accessibilityLabel("Timer")
-            .accessibilityValue(model.timerSeconds == 0 ? "Off" : "\(model.timerSeconds) seconds")
+                .help("Countdown before the shot")
+                .accessibilityLabel("Timer")
+                .accessibilityValue(model.timerSeconds == 0 ? "Off" : "\(model.timerSeconds) seconds")
 
-            Button {
-                model.flashEnabled.toggle()
-            } label: {
-                GlassIconLabel(symbol: model.flashEnabled ? "bolt.fill" : "bolt.slash.fill", isOn: model.flashEnabled)
-            }
-            .buttonStyle(.plain)
-            .help(model.flashEnabled ? "Screen flash is on. The display lights you for each photo." : "Screen flash is off")
-            .accessibilityLabel("Screen Flash")
-            .accessibilityValue(model.flashEnabled ? "On" : "Off")
-
-            Button {
-                withAnimation(.smooth(duration: 0.35)) {
-                    model.shelf = model.shelf == .effects ? .filmstrip : .effects
+                Button {
+                    model.flashEnabled.toggle()
+                } label: {
+                    GlassIconLabel(symbol: model.flashEnabled ? "bolt.fill" : "bolt.slash.fill", isOn: model.flashEnabled)
                 }
-            } label: {
-                GlassIconLabel(symbol: "camera.filters", isOn: model.shelf == .effects || model.camera.effect != .none)
+                .buttonStyle(.plain)
+                .help(model.flashEnabled ? "Screen flash is on. The display lights you for each photo." : "Screen flash is off")
+                .accessibilityLabel("Screen Flash")
+                .accessibilityValue(model.flashEnabled ? "On" : "Off")
+
+                Button {
+                    withAnimation(.smooth(duration: 0.35)) {
+                        model.shelf = model.shelf == .effects ? .filmstrip : .effects
+                    }
+                } label: {
+                    GlassIconLabel(symbol: "camera.filters", isOn: model.shelf == .effects || model.camera.effect != .none)
+                }
+                .buttonStyle(.plain)
+                .help(model.shelf == .effects ? "Show your shots" : "Effects")
+                .accessibilityLabel("Effects")
+                .accessibilityValue(model.camera.effect.name)
             }
-            .buttonStyle(.plain)
-            .help(model.shelf == .effects ? "Show your shots" : "Effects")
-            .accessibilityLabel("Effects")
-            .accessibilityValue(model.camera.effect.name)
         }
         .animation(.snappy, value: model.timerSeconds)
         .animation(.snappy, value: model.mode)
@@ -192,12 +201,12 @@ struct ShutterButton: View {
         .accessibilityLabel(help)
         .animation(.snappy(duration: 0.25), value: model.phase)
         .animation(.snappy(duration: 0.25), value: model.mode)
-        .animation(.snappy(duration: 0.25), value: model.isViewing)
+        .animation(.snappy(duration: 0.25), value: model.isLive)
     }
 
     @ViewBuilder
     private var core: some View {
-        if model.isViewing {
+        if !model.isLive {
             Image(systemName: "camera.fill")
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.white)
@@ -226,7 +235,7 @@ struct ShutterButton: View {
     }
 
     private var isDisabled: Bool {
-        if model.isViewing { return false }
+        if !model.isLive { return false }
         switch model.phase {
         case .capturing, .finishing: return true
         case .idle: return !model.camera.hasFrames
@@ -235,7 +244,7 @@ struct ShutterButton: View {
     }
 
     private var help: String {
-        if model.isViewing { return "Back to the camera" }
+        if !model.isLive { return "Back to the camera" }
         switch model.phase {
         case .countdown: return "Cancel"
         case .recording: return "Stop recording"

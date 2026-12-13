@@ -58,8 +58,13 @@ struct KeyCatcher: NSViewRepresentable {
             if window.firstResponder is NSText { return false }
             let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
             guard held.isEmpty else { return false }
-            if event.isARepeat { return event.keyCode == usedKey }
             let press = KeyPress(code: event.keyCode, characters: event.charactersIgnoringModifiers ?? "")
+            if event.isARepeat {
+                guard event.keyCode == usedKey else { return false }
+                // A held arrow key keeps moving. Any other held key is used up without acting again.
+                if KeyCode.repeating.contains(event.keyCode) { _ = onKey?(press) }
+                return true
+            }
             let used = onKey?(press) ?? false
             usedKey = used ? event.keyCode : nil
             return used
@@ -76,4 +81,8 @@ struct KeyPress {
 enum KeyCode {
     static let escape: UInt16 = 53
     static let space: UInt16 = 49
+    static let downArrow: UInt16 = 125
+    static let upArrow: UInt16 = 126
+    /// Keys that act again and again while held down.
+    static let repeating: Set<UInt16> = [downArrow, upArrow]
 }

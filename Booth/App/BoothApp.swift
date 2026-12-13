@@ -116,32 +116,48 @@ struct BoothCommands: Commands {
         }
 
         CommandMenu("Shots") {
-            Button("Newer Shot") { model.step(-1) }
+            // G. The window catches this key itself when it is in front (see KeyCatcher).
+            Toggle("All Shots", isOn: Binding(get: { model.isBrowsing }, set: { _ in model.toggleGrid() }))
+                .keyboardShortcut("g", modifiers: [])
+                .disabled(model.isBusy)
+            Button("Larger Shots") { model.zoomGrid(by: 1.25) }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(!model.isBrowsing)
+            Button("Smaller Shots") { model.zoomGrid(by: 0.8) }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(!model.isBrowsing)
+
+            Divider()
+
+            // The filmstrip has the newest shot on the left. The grid has it at the bottom right, so there the
+            // two arrows trade names. In the grid they move the ring, and so do the up and down arrows.
+            Button(model.isBrowsing ? "Older Shot" : "Newer Shot") { model.step(-1) }
                 .keyboardShortcut(.leftArrow, modifiers: [])
-            Button("Older Shot") { model.step(1) }
+            Button(model.isBrowsing ? "Newer Shot" : "Older Shot") { model.step(1) }
                 .keyboardShortcut(.rightArrow, modifiers: [])
 
             Divider()
 
-            // These act on the shot being looked at, and do nothing when the live preview is showing.
-            Button("Favorite") {
-                if let item = model.selectedItem, item.isInPhotos { model.toggleFavorite(item) }
+            // These act on the shot being looked at, or on the one marked in the grid. With neither, they do nothing.
+            // F. The window catches this key itself when it is in front (see KeyCatcher).
+            Button(model.targetItem?.isFavorite == true ? "Remove from Favorites" : "Favorite") {
+                model.favoriteKey()
             }
-            .keyboardShortcut(".", modifiers: [])
+            .keyboardShortcut("f", modifiers: [])
 
             Button("Copy") {
-                if let item = model.selectedItem { model.copy(item) }
+                if let item = model.targetItem { model.copy(item) }
             }
             .keyboardShortcut("c", modifiers: .command)
 
             Button("Show in Photos or Finder") {
-                if let item = model.selectedItem { model.reveal(item) }
+                if let item = model.targetItem { model.reveal(item) }
             }
             .keyboardShortcut("r", modifiers: .command)
 
             // Photos asks before it deletes; a file goes straight to the Trash.
             Button(model.library.storage == .photos ? "Delete…" : "Move to Trash") {
-                if let item = model.selectedItem { model.delete(item) }
+                if let item = model.targetItem { model.delete(item) }
             }
             .keyboardShortcut(.delete, modifiers: [])
 
@@ -154,7 +170,7 @@ struct BoothCommands: Commands {
     }
 
     private var shutterTitle: String {
-        if model.isViewing { return "Back to Camera" }
+        if !model.isLive { return "Back to Camera" }
         switch model.phase {
         case .recording: return "Stop Recording"
         case .countdown: return "Cancel Countdown"

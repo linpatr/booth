@@ -11,11 +11,46 @@ struct RootView: View {
             Backdrop()
                 .ignoresSafeArea()
 
+            if model.showsGrid {
+                // The grid stays in place under a shot opened from it, so coming back finds it where it was.
+                ShotGrid()
+                    .opacity(model.isViewing ? 0 : 1)
+                    .allowsHitTesting(!model.isViewing)
+                    .accessibilityHidden(model.isViewing)
+                    .transition(.opacity)
+            }
+
+            if model.isBrowsing {
+                // Shots scroll up under the toolbar, which has no background of its own. This shade, fading
+                // out downward, keeps the toolbar readable over them.
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.62), location: 0),
+                            .init(color: .black.opacity(0.4), location: 0.5),
+                            .init(color: .black.opacity(0), location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 100)
+                    Spacer(minLength: 0)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
             VStack(spacing: 0) {
+                // While the grid is on screen the stage is only hidden, not removed, so the camera's
+                // picture does not have to be set up again on the way back.
                 StageView()
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .padding(.bottom, 16)
+                    .opacity(model.isBrowsing ? 0 : 1)
+                    .allowsHitTesting(!model.isBrowsing)
+                    .accessibilityHidden(model.isBrowsing)
                 DockView()
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
@@ -43,6 +78,16 @@ struct RootView: View {
                 model.switchMode(to: mode)
                 return true
             }
+            // F favorites the shot being looked at. The period key does too, because that is the key in Photos.
+            // Lowercased so that Caps Lock does not turn the key off.
+            if key.characters.lowercased() == "f" || key.characters == "." { return model.favoriteKey() }
+            // G opens the grid of all shots, and closes it.
+            if key.characters.lowercased() == "g" { return model.toggleGrid() }
+            // In the grid, up and down move the ring a row. Left and right are menu keys (see BoothCommands).
+            if model.isBrowsing, key.code == KeyCode.upArrow || key.code == KeyCode.downArrow {
+                model.moveGridCursor(rows: key.code == KeyCode.upArrow ? -1 : 1)
+                return true
+            }
             return false
         })
         .toolbar { toolbar }
@@ -65,9 +110,20 @@ struct RootView: View {
             }
         }
 
+        if model.isBrowsing, !model.gridTitle.isEmpty {
+            // The dates of the shots on screen, where a window's title goes.
+            ToolbarItem(placement: .principal) {
+                Text(model.gridTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.5), radius: 6)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+
         ToolbarSpacer(.flexible)
 
-        if let item = model.selectedItem {
+        if let item = model.targetItem {
             ToolbarItemGroup(placement: .primaryAction) {
                 if item.isInPhotos {
                     Button {
@@ -99,6 +155,14 @@ struct RootView: View {
             }
 
             ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Toggle(isOn: Binding(get: { model.isBrowsing }, set: { _ in model.toggleGrid() })) {
+                Label("All Shots", systemImage: "square.grid.3x3")
+            }
+            .help(model.isBrowsing ? "Back to the camera (G)" : "See all your shots (G)")
+            .disabled(model.isBusy)
         }
 
         ToolbarItem(placement: .primaryAction) {
@@ -145,8 +209,8 @@ struct Backdrop: View {
                 ]
             )
 
-            FrameSurface(hub: model.camera.engine.hub, role: .backdrop, isActive: !model.isViewing)
-                .opacity(model.camera.hasFrames && !model.isViewing ? 1 : 0)
+            FrameSurface(hub: model.camera.engine.hub, role: .backdrop, isActive: model.isLive)
+                .opacity(model.camera.hasFrames && model.isLive ? 1 : 0)
 
             if let item = model.selectedItem {
                 ShotBackdrop(item: item)
@@ -154,11 +218,13 @@ struct Backdrop: View {
                     .transition(.opacity)
             }
 
-            // Keeps the controls readable whatever the picture is doing.
-            Color.black.opacity(0.32)
+            // Keeps the controls readable whatever the picture is doing. Behind the grid it is darker still,
+            // so the shots stand out.
+            Color.black.opacity(model.isBrowsing ? 0.55 : 0.32)
         }
         .animation(.smooth(duration: 0.5), value: model.camera.hasFrames)
         .animation(.smooth(duration: 0.4), value: model.selectedID)
+        .animation(.smooth(duration: 0.4), value: model.showsGrid)
     }
 }
 

@@ -148,13 +148,29 @@ private struct ShotTile: View {
             model.select(isSelected ? nil : item)
         }
         .draggable(ShotFile(item: item, library: model.library))
-        .contextMenu {
+        .contextMenu { ShotMenu(item: item, model: model) }
+        .help(item.date.formatted(date: .abbreviated, time: .shortened))
+        .task(id: item.cacheKey) {
+            image = await model.library.thumbnail(for: item, size: Metrics.thumbnailPixels)
+        }
+    }
+}
+
+/// The right-click menu for a shot. It is the same on a filmstrip tile and on the large picture.
+///
+/// The model is passed in, because a menu is built outside the window's views and does not see their environment.
+struct ShotMenu: View {
+    let item: LibraryItem
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            Button("Copy", systemImage: "doc.on.doc") { model.copy(item) }
             if item.isInPhotos {
                 Button(item.isFavorite ? "Remove from Favorites" : "Favorite", systemImage: item.isFavorite ? "heart.slash" : "heart") {
                     model.toggleFavorite(item)
                 }
             }
-            Button("Copy", systemImage: "doc.on.doc") { model.copy(item) }
             ShareLink(item: ShotFile(item: item, library: model.library), preview: SharePreview(item.kind == .video ? "Video" : "Photo")) {
                 Label("Share…", systemImage: "square.and.arrow.up")
             }
@@ -164,10 +180,8 @@ private struct ShotTile: View {
             Divider()
             Button(item.isInPhotos ? "Delete…" : "Move to Trash", systemImage: "trash", role: .destructive) { model.delete(item) }
         }
-        .help(item.date.formatted(date: .abbreviated, time: .shortened))
-        .task(id: item.cacheKey) {
-            image = await model.library.thumbnail(for: item, size: Metrics.thumbnailPixels)
-        }
+        // Share always carries its symbol, so the others show theirs too and the titles line up.
+        .labelStyle(.titleAndIcon)
     }
 }
 
