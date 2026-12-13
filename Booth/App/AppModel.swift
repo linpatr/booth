@@ -798,6 +798,16 @@ final class AppModel {
                          lensZoom: camera.lensZoomFactor, fullSize: fullSizeOutlook, stripLayout: stripLayout)
     }
 
+    /// Which of the phone's cameras makes the picture, and the video effects on it, for the size label.
+    var pictureSettings: PictureSettings {
+        var lens = PictureSettings.Lens.unknown
+        if camera.usesLensZoom {
+            let zoom = camera.zoom
+            lens = ShotZoom.lensSetting(for: zoom, hasUltraWide: camera.lensHasUltraWide).ultraWide ? .ultraWide(zoom: zoom) : .main(zoom: zoom)
+        }
+        return PictureSettings(lens: lens, effects: camera.systemEffects, isPhone: camera.activeCamera?.kind == .continuity)
+    }
+
     /// What the camera's full-size photo will be for the next photo.
     private var fullSizeOutlook: ShotSizes.FullSize {
         let whole: CGSize
@@ -813,10 +823,8 @@ final class AppModel {
             whole = ShotSizes.phoneEstimate(liveAspect: live.height > 0 ? live.width / live.height : 16.0 / 9)
         }
         guard highResolutionStills else { return .off("Larger Stills is off in Settings") }
-        let effects = camera.systemEffects
-        if effects.portrait { return .off("Portrait is on") }
-        if effects.studioLight { return .off("Studio Light is on") }
-        if effects.centerStage || effects.centerStageActive { return .off("Center Stage is on") }
+        let effects = camera.systemEffects.videoOnlyEffects
+        if !effects.isEmpty { return .videoEffects(effects) }
         guard let key = fullSizeKey, let known = fullSizeResults[key] else { return .on(whole: whole, known: false) }
         if known == "none" { return .noMatch }
         let parts = known.split(separator: "x").compactMap { Double($0) }
@@ -843,9 +851,8 @@ final class AppModel {
     /// camera's own full-size photo is used when it has one.
     private func takeStill(fullSize: Bool = true) async throws -> CIImage {
         // The shot is the frame the preview is showing, so it is exactly what was seen.
-        // The camera's own still replaces it only when it is larger than the live picture and shows the same
-        // picture, and never while Center Stage, Portrait or Studio Light is on, because the still might not
-        // carry those.
+        // The camera's own still replaces it only when it shows the same picture, and never while Center Stage,
+        // Portrait, Studio Light or Background is on, because the still would not carry those.
         let usesCameraStill = fullSize && highResolutionStills && !isDemo && camera.engine.offersLargerStills && !camera.systemEffects.anyActive
 
         if flashEnabled {

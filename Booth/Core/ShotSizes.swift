@@ -16,7 +16,8 @@ struct ShotSizes: Equatable {
 
     /// What the camera's own full-size photo will be for the lens in use.
     enum FullSize: Equatable {
-        /// Not used for the next photo. The phrase says why, when there could have been one: "Portrait is on".
+        /// Not used for the next photo. The phrase says why, when there could have been one: "Larger Stills is
+        /// off in Settings".
         case off(String?)
         /// Used. `whole` is its size before the shape is cut and before any zoom of the lens: the lens's whole
         /// picture in the live picture's shape. `known` is true once a photo with this lens has shown it, and
@@ -24,6 +25,9 @@ struct ShotSizes: Equatable {
         case on(whole: CGSize, known: Bool)
         /// A photo with this lens did not show the preview's picture, so photos with it are frames of the video.
         case noMatch
+        /// Not used because these effects are on. macOS applies them to the video only, so the camera's photo
+        /// would not have them. The label shows the effects themselves, so it does not repeat them as a reason.
+        case videoEffects([String])
     }
 
     /// The live picture, cut to the shape.
@@ -37,6 +41,8 @@ struct ShotSizes: Equatable {
     var isEstimate = false
     /// Why the photo is a frame of the video when the camera has full-size photos.
     var reason: String?
+    /// The video effects that make the photo a frame of the video, when the camera has full-size photos.
+    var videoEffects: [String] = []
     /// How far the camera's lens zooms its video, 1 for its whole picture.
     var lensZoom: CGFloat = 1
     /// How far Booth enlarges the middle of the picture itself, 1 for not at all.
@@ -63,6 +69,8 @@ struct ShotSizes: Equatable {
                 reason = why
             case .noMatch:
                 reason = "the photo at this zoom did not match the preview"
+            case .videoEffects(let names):
+                videoEffects = names
             case .on(let whole, let known):
                 let detail = CGSize(width: (whole.width / self.lensZoom).rounded(), height: (whole.height / self.lensZoom).rounded())
                 shot = ratio.cropRect(in: detail).size
@@ -86,6 +94,12 @@ struct ShotSizes: Equatable {
     }
 
     static func pixels(_ size: CGSize) -> String { "\(Int(size.width))×\(Int(size.height))" }
+
+    /// "A", "A and B", "A, B and C".
+    static func list(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+    }
 
     // MARK: Text
 
@@ -124,6 +138,10 @@ struct ShotSizes: Equatable {
         case .photo:
             lines.append("Photo: a frame of the live video, \(Self.pixels(shot)).")
             if let reason { lines.append("The camera's full-size photo is not used because \(reason).") }
+            if !videoEffects.isEmpty {
+                let one = videoEffects.count == 1
+                lines.append("The camera's full-size photo is not used because \(Self.list(videoEffects)) \(one ? "is" : "are") on. macOS applies \(one ? "it" : "them") to the video only, so the photo would not have \(one ? "it" : "them").")
+            }
         case .burst(let count):
             lines.append("Burst: \(count) frames of the live video, \(Self.pixels(shot)) each. A full-size photo takes about a second to arrive, too slow for a burst.")
         case .strip:

@@ -951,12 +951,25 @@ final class ShotSizesTests: XCTestCase {
         XCTAssertEqual(sizes.shot.width, sizes.shot.height, accuracy: 2)
     }
 
-    func testPortraitMakesThePhotoAFrame() {
-        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .off("Portrait is on"))
+    func testVideoEffectsMakeThePhotoAFrameWithoutANote() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .videoEffects(["Portrait", "Studio Light"]))
         XCTAssertEqual(sizes.shot, live)
         XCTAssertFalse(sizes.fromCamera)
-        XCTAssertEqual(sizes.reason, "Portrait is on")
-        XCTAssertTrue(sizes.help.contains("because Portrait is on"), sizes.help)
+        // The label shows the effects themselves, so the note does not repeat them.
+        XCTAssertNil(sizes.note)
+        XCTAssertTrue(sizes.help.contains("because Portrait and Studio Light are on"), sizes.help)
+    }
+
+    func testOtherReasonsAreNoted() {
+        let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .off("Larger Stills is off in Settings"))
+        XCTAssertEqual(sizes.note, "Larger Stills is off in Settings")
+        XCTAssertTrue(sizes.help.contains("because Larger Stills is off in Settings"), sizes.help)
+    }
+
+    func testList() {
+        XCTAssertEqual(ShotSizes.list(["Portrait"]), "Portrait")
+        XCTAssertEqual(ShotSizes.list(["Portrait", "Studio Light"]), "Portrait and Studio Light")
+        XCTAssertEqual(ShotSizes.list(["Center Stage", "Portrait", "Studio Light"]), "Center Stage, Portrait and Studio Light")
     }
 
     func testACameraWithNoFullSizePhotoGivesNoReason() {
@@ -989,7 +1002,41 @@ final class ShotSizesTests: XCTestCase {
     func testBoothsOwnZoomIsNoted() {
         let sizes = ShotSizes(kind: .photo, liveWhole: live, ratio: .full, enlargement: 2, fullSize: .off(nil))
         XCTAssertEqual(sizes.note, "enlarged 2× by Booth")
-        XCTAssertEqual(ShotSizes(kind: .photo, liveWhole: live, ratio: .full, fullSize: .off("Portrait is on")).note, "Portrait is on")
+    }
+}
+
+final class PictureSettingsTests: XCTestCase {
+    func testTheLensAndItsZoom() {
+        XCTAssertEqual(PictureSettings(lens: .main(zoom: 1), isPhone: true).items, ["Main 1×"])
+        XCTAssertEqual(PictureSettings(lens: .main(zoom: 2), isPhone: true).items, ["Main 2×"])
+        XCTAssertEqual(PictureSettings(lens: .ultraWide(zoom: 0.5), isPhone: true).items, ["Ultra Wide 0.5×"])
+        XCTAssertEqual(PictureSettings(lens: .unknown).items, [])
+        XCTAssertTrue(PictureSettings(lens: .main(zoom: 2), isPhone: true).help.contains("2 times narrower"))
+    }
+
+    func testCenterStageOnAPhoneIsTheUltraWide() {
+        let effects = SystemEffects(centerStageSupported: true, centerStage: true)
+        XCTAssertEqual(PictureSettings(lens: .unknown, effects: effects, isPhone: true).items, ["Ultra Wide", "Center Stage"])
+        XCTAssertEqual(PictureSettings(lens: .unknown, effects: effects, isPhone: false).items, ["Center Stage"])
+    }
+
+    func testEffectsWithTheirSliders() {
+        let effects = SystemEffects(portrait: true, portraitAperture: 2.8, studioLight: true, studioLightIntensity: 0.5,
+                                    background: true, edgeLight: true)
+        XCTAssertEqual(PictureSettings(lens: .main(zoom: 1), effects: effects, isPhone: true).items,
+                       ["Main 1×", "Portrait f/2.8", "Studio Light 50%", "Background", "Edge Light"])
+    }
+
+    func testEffectsWithoutTheirSliders() {
+        let effects = SystemEffects(portrait: true, studioLight: true)
+        XCTAssertEqual(PictureSettings(effects: effects).items, ["Portrait", "Studio Light"])
+    }
+
+    func testWhichEffectsOnlyChangeTheVideo() {
+        XCTAssertEqual(SystemEffects(edgeLight: true).videoOnlyEffects, [])
+        XCTAssertFalse(SystemEffects(edgeLight: true).anyActive)
+        XCTAssertEqual(SystemEffects(centerStageActive: true, portrait: true, background: true).videoOnlyEffects,
+                       ["Center Stage", "Portrait", "Background"])
     }
 
     func testMegapixels() {

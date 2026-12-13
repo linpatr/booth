@@ -145,9 +145,11 @@ compressed video. 0.5× is the phone's separate ultra wide camera. Bursts, strip
 video: a full-size photo takes about a second to arrive, and a strip's photos are 1200 pixels wide.
 
 **Sizes.** A label at the top left of the preview shows the live picture's size and what the next shot will be saved
-at, as in "Live 2.1 MP | Photo 8.9 MP". When the photo will be a frame of the video though a full-size one could have
-been had, it says why: "Portrait is on", for example. Before the first photo at a zoom, the photo's size is a guess
-and says "about". Booth remembers what each lens's full-size photos turned out to be. The tooltip explains each
+at, then what shapes the picture: which of the iPhone's cameras is in use, at what zoom, and the video effects that
+are on, with their sliders, as in "Live 2.1 MP | Photo 2.1 MP | Main 1× | Portrait f/3 | Studio Light 50%". Center
+Stage, Portrait, Studio Light and Background change only the video, so while one is on a photo is a frame of the
+video. Edge Light is real light, so it does not. When the photo will be a frame for another reason, the label says
+why. Before the first photo at a zoom, the photo's size is a guess and says "about". Booth remembers what each lens's full-size photos turned out to be. The tooltip explains each
 number. Camera › Show Sizes hides the label.
 
 Some cameras offer a still larger than their live picture. With "Larger stills when the camera has them" on in

@@ -191,27 +191,54 @@ private struct SizeLabel: View {
 
     var body: some View {
         let sizes = model.shotSizes
-        HStack(spacing: 8) {
-            Text(sizes.liveText)
-                .foregroundStyle(.secondary)
-            divider
-            Text(sizes.shotText)
-            if let note = sizes.note {
-                divider
-                Text(note.prefix(1).uppercased() + note.dropFirst())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        let settings = model.pictureSettings
+        // One line where it fits, and the lens and effects on a second line where it does not.
+        ViewThatFits(in: .horizontal) {
+            capsule { sizeItems(sizes); settingItems(settings, leadingDivider: true) }
+            VStack(alignment: .leading, spacing: 6) {
+                capsule { sizeItems(sizes) }
+                if !settings.items.isEmpty {
+                    capsule { settingItems(settings, leadingDivider: false) }
+                }
             }
         }
         .font(.system(size: 11, weight: .semibold, design: .rounded))
         .monospacedDigit()
         .contentTransition(.numericText())
-        .padding(.horizontal, 11)
-        .frame(height: 26)
-        .glassEffect(.regular, in: .capsule)
         .animation(.snappy, value: sizes)
-        .help(sizes.help)
+        .animation(.snappy, value: settings)
+        .help([sizes.help, settings.help].filter { !$0.isEmpty }.joined(separator: "\n\n"))
         .accessibilityElement(children: .combine)
+    }
+
+    private func capsule(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 8) { content() }
+            .fixedSize()
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .glassEffect(.regular, in: .capsule)
+    }
+
+    @ViewBuilder
+    private func sizeItems(_ sizes: ShotSizes) -> some View {
+        Text(sizes.liveText)
+            .foregroundStyle(.secondary)
+        divider
+        Text(sizes.shotText)
+        if let note = sizes.note {
+            divider
+            Text(note.prefix(1).uppercased() + note.dropFirst())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func settingItems(_ settings: PictureSettings, leadingDivider: Bool) -> some View {
+        ForEach(Array(settings.items.enumerated()), id: \.element) { index, item in
+            if leadingDivider || index > 0 { divider }
+            Text(item)
+        }
     }
 
     private var divider: some View {

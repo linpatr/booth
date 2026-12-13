@@ -15,21 +15,6 @@ final class CameraModel {
         case failed(String)
     }
 
-    /// The system-wide video effects. Portrait and Studio Light can only be switched in the menu bar's video
-    /// menu. Center Stage can be switched there and in Booth, and it is one setting: both switches show it.
-    struct SystemEffects: Equatable {
-        var centerStageSupported = false
-        /// The Center Stage setting itself. This is what a switch shows.
-        var centerStage = false
-        /// Whether Center Stage is framing this camera's picture right now. It follows the setting a moment
-        /// later, so a switch that showed this would show the state from before the last change.
-        var centerStageActive = false
-        var portrait = false
-        var studioLight = false
-
-        var anyActive: Bool { centerStage || centerStageActive || portrait || studioLight }
-    }
-
     private(set) var status: Status = .starting
     private(set) var cameras: [CameraDevice] = []
     private(set) var microphones: [Microphone] = []
@@ -287,7 +272,7 @@ final class CameraModel {
         }
         // The effects come into force on the camera a moment after their switches change. Booth reads them
         // again when they do.
-        effectsObserver = NamedKeyObserver(object: device, keyPaths: ["centerStageActive", "portraitEffectActive", "studioLightActive"]) { [weak self] in
+        effectsObserver = NamedKeyObserver(object: device, keyPaths: ["centerStageActive", "portraitEffectActive", "studioLightActive", "backgroundReplacementActive"]) { [weak self] in
             Task { @MainActor in self?.refreshSystemEffects() }
         }
         // The lens and its zoom can also be changed from the video menu in the menu bar. Booth follows.
@@ -532,19 +517,37 @@ final class CameraModel {
             return
         }
         let supported = device.activeFormat.isCenterStageSupported
+        let portrait = device.isPortraitEffectActive
+        let studioLight = device.isStudioLightActive
+        var edgeLight = false
+        if #available(macOS 26.2, *) { edgeLight = AVCaptureDevice.isEdgeLightActive }
         let effects = SystemEffects(
             centerStageSupported: supported,
             centerStage: supported && AVCaptureDevice.isCenterStageEnabled,
             centerStageActive: device.isCenterStageActive,
-            portrait: device.isPortraitEffectActive,
-            studioLight: device.isStudioLightActive
+            portrait: portrait,
+            portraitAperture: portrait ? Self.effectSlider("backgroundBlurAperture") : nil,
+            studioLight: studioLight,
+            studioLightIntensity: studioLight ? Self.effectSlider("studioLightingIntensity") : nil,
+            background: device.isBackgroundReplacementActive,
+            edgeLight: edgeLight
         )
         guard effects != systemEffects else { return }
         // Center Stage reframes the picture by itself, so the log says when it is on.
-        Log.capture.notice("video effects: center stage \(effects.centerStage ? "on" : "off", privacy: .public) (framing \(effects.centerStageActive ? "yes" : "no", privacy: .public)), portrait \(effects.portrait ? "on" : "off", privacy: .public), studio light \(effects.studioLight ? "on" : "off", privacy: .public)")
+        let aperture = effects.portraitAperture.map { " f/\($0)" } ?? ""
+        let strength = effects.studioLightIntensity.map { " \($0)" } ?? ""
+        Log.capture.notice("video effects: center stage \(effects.centerStage ? "on" : "off", privacy: .public) (framing \(effects.centerStageActive ? "yes" : "no", privacy: .public)), portrait \(effects.portrait ? "on" : "off", privacy: .public)\(aperture, privacy: .public), studio light \(effects.studioLight ? "on" : "off", privacy: .public)\(strength, privacy: .public), background \(effects.background ? "on" : "off", privacy: .public), edge light \(effects.edgeLight ? "on" : "off", privacy: .public)")
         systemEffects = effects
         // Center Stage frames the picture itself, so the lenses are not Booth's to set while it is on.
         refreshLens()
+    }
+
+    /// The setting of one of the sliders in the video menu: Portrait's blur or Studio Light's strength. macOS has
+    /// them on the camera class but does not document them, so Booth reads one only if it is there.
+    static func effectSlider(_ key: String) -> Float? {
+        let cameras: AnyObject = AVCaptureDevice.self
+        guard cameras.responds(to: NSSelectorFromString(key)) else { return nil }
+        return (cameras.value(forKey: key) as? NSNumber)?.floatValue
     }
 
     /// Reads the effects and the lens again. Both can be changed in the menu bar's video menu while Booth is
@@ -566,7 +569,8 @@ final class CameraModel {
         ]
         microphones = [Microphone(id: "demo.mic", name: "iPhone Microphone")]
         activeCameraID = "demo.iphone"
-        systemEffects = SystemEffects(centerStageSupported: true, centerStage: false, portrait: true, studioLight: false)
+        systemEffects = SystemEffects(centerStageSupported: true, centerStage: false, portrait: true, portraitAperture: 2.8,
+                                      studioLight: true, studioLightIntensity: 0.5)
         engine.setMirrored(false)
         let feed = DemoFeed(engine: engine)
         feed.isWide = isVideoMode
@@ -613,19 +617,30 @@ private final class NamedKeyObserver: NSObject {
 
 /// Watches the properties that live on the `AVCaptureDevice` class itself, which Swift key paths cannot observe.
 private final class DeviceClassObserver: NSObject {
-    private static let keyPaths = ["systemPreferredCamera", "centerStageEnabled", "portraitEffectEnabled", "studioLightEnabled"]
+    /// The settings on the camera class. Edge Light came with macOS 26.2, and the sliders of Portrait and Studio
+    /// Light are not documented, so each is watched only if the class has it.
+    private let keyPaths: [String] = {
+        let cameras: AnyObject = AVCaptureDevice.self
+        let wanted = ["systemPreferredCamera", "centerStageEnabled", "portraitEffectEnabled", "studioLightEnabled",
+                      "backgroundReplacementEnabled", "edgeLightEnabled", "edgeLightActive",
+                      "backgroundBlurAperture", "studioLightingIntensity"]
+        return wanted.filter { key in
+            let isForm = "is" + key.prefix(1).uppercased() + key.dropFirst()
+            return cameras.responds(to: NSSelectorFromString(key)) || cameras.responds(to: NSSelectorFromString(isForm))
+        }
+    }()
     private let handler: @Sendable (String) -> Void
 
     init(handler: @escaping @Sendable (String) -> Void) {
         self.handler = handler
         super.init()
-        for keyPath in Self.keyPaths {
+        for keyPath in keyPaths {
             AVCaptureDevice.self.addObserver(self, forKeyPath: keyPath, options: [.new], context: nil)
         }
     }
 
     deinit {
-        for keyPath in Self.keyPaths {
+        for keyPath in keyPaths {
             AVCaptureDevice.self.removeObserver(self, forKeyPath: keyPath)
         }
     }
