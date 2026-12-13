@@ -135,6 +135,10 @@ live picture (taken through another lens, say), Booth saves the frame from the p
 full-size photo is no larger than the video, Booth stops asking until it is opened again. The log says what came
 back and what was saved.
 
+With an iPhone 14 on macOS 27, the full-size photo is 4032×2268: the 16:9 part of the 12-megapixel sensor. The video
+shows about 98% of its width and 95% of its height, stretched to 16:9, so Booth saves a 3972×2234 photo shaped like
+the preview. That is about four times the pixels of the video.
+
 Some cameras offer a still larger than their live picture. With "Larger stills when the camera has them" on in
 Settings, Booth takes that still instead and applies the same shape, zoom, mirroring and effect to it. It keeps to the preview
 frame while Center Stage, Portrait or Studio Light is on, so the shot shows the effect you saw.
