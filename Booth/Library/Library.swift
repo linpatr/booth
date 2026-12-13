@@ -40,6 +40,10 @@ final class Library {
     let folder: URL
     /// False when Booth must not touch Photos at all, as in the demo and in tests.
     let photosAvailable: Bool
+    /// Whether files can be favorites, with the marks kept in Booth's settings by file name. Only the demo does
+    /// this, so favorites can be tried without Photos. Booth itself keeps favorites only in Photos, where both
+    /// apps see them.
+    let keepsFileFavorites: Bool
 
     private let defaults: UserDefaults
     private let imageManager = PHCachingImageManager()
@@ -54,11 +58,13 @@ final class Library {
     private enum Keys {
         static let keepInPhotos = "keepShotsInPhotos"
         static let albumID = "boothAlbumIdentifier"
+        static let fileFavorites = "fileFavorites"
     }
 
-    init(defaults: UserDefaults = .standard, folder: URL? = nil, photosAvailable: Bool = true) {
+    init(defaults: UserDefaults = .standard, folder: URL? = nil, photosAvailable: Bool = true, keepsFileFavorites: Bool = false) {
         self.defaults = defaults
         self.photosAvailable = photosAvailable
+        self.keepsFileFavorites = keepsFileFavorites
         self.folder = folder ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("Booth", isDirectory: true)
         keepsShotsInPhotos = defaults.object(forKey: Keys.keepInPhotos) as? Bool ?? true
         // The grid asks for pictures far larger than the filmstrip's, so the cache is held to a size in bytes.
@@ -71,6 +77,14 @@ final class Library {
     var wantsPhotos: Bool { photosAvailable && keepsShotsInPhotos }
 
     var canUsePhotos: Bool { authorization == .authorized || authorization == .limited }
+
+    /// Whether shots can be marked as favorites where they are kept now.
+    var supportsFavorites: Bool { storage == .photos || keepsFileFavorites }
+
+    /// Whether this shot can be marked as a favorite.
+    func canFavorite(_ item: LibraryItem) -> Bool {
+        item.isInPhotos || keepsFileFavorites
+    }
 
     /// Works out where shots live right now and loads them.
     func refreshStorage() async {
@@ -178,6 +192,16 @@ final class Library {
     /// Flips a shot's favorite mark in Photos. Returns the new state, or nil when Photos did not make the change.
     @discardableResult
     func toggleFavorite(_ item: LibraryItem) async -> Bool? {
+        if case .file(let url) = item.source {
+            guard keepsFileFavorites else { return nil }
+            var names = fileFavoriteNames
+            let name = url.lastPathComponent
+            let newValue = !names.contains(name)
+            if newValue { names.insert(name) } else { names.remove(name) }
+            defaults.set(names.sorted(), forKey: Keys.fileFavorites)
+            reloadFromFolder()
+            return newValue
+        }
         guard let asset = asset(for: item) else { return nil }
         let newValue = !asset.isFavorite
         do {
@@ -346,8 +370,14 @@ final class Library {
         }
     }
 
+    /// The names of the files marked as favorites, when files can be favorites.
+    private var fileFavoriteNames: Set<String> {
+        Set(defaults.stringArray(forKey: Keys.fileFavorites) ?? [])
+    }
+
     private func reloadFromFolder() {
         guard storage == .folder else { return }
+        let favorites = keepsFileFavorites ? fileFavoriteNames : []
         items = folderFiles().map { url in
             let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
             let date = values?.creationDate ?? .distantPast
@@ -357,7 +387,7 @@ final class Library {
                 source: .file(url),
                 kind: isVideo ? .video : .photo,
                 date: date,
-                isFavorite: false,
+                isFavorite: favorites.contains(url.lastPathComponent),
                 duration: 0,
                 aspectRatio: isVideo ? nil : Self.imageAspectRatio(at: url),
                 version: values?.contentModificationDate ?? date

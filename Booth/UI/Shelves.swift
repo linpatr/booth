@@ -166,7 +166,7 @@ struct ShotMenu: View {
     var body: some View {
         Group {
             Button("Copy", systemImage: "doc.on.doc") { model.copy(item) }
-            if item.isInPhotos {
+            if model.library.canFavorite(item) {
                 Button(item.isFavorite ? "Remove from Favorites" : "Favorite", systemImage: item.isFavorite ? "heart.slash" : "heart") {
                     model.toggleFavorite(item)
                 }

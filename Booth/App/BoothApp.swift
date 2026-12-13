@@ -155,6 +155,9 @@ struct BoothCommands: Commands {
             Toggle("All Shots", isOn: Binding(get: { model.isBrowsing }, set: { _ in model.toggleGrid() }))
                 .keyboardShortcut("g", modifiers: [])
                 .disabled(model.isBusy)
+            // From the camera, this opens the grid showing only favorites.
+            Toggle("Favorites Only", isOn: Binding(get: { model.gridShowsFavoritesOnly }, set: { _ in model.toggleFavoritesOnly() }))
+                .disabled(model.isBusy || !model.library.supportsFavorites)
             Button("Larger Shots") { model.zoomGrid(by: 1.25) }
                 .keyboardShortcut("+", modifiers: .command)
                 .disabled(!model.isBrowsing)

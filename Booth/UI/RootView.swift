@@ -138,13 +138,13 @@ struct RootView: View {
 
         if let item = model.targetItem {
             ToolbarItemGroup(placement: .primaryAction) {
-                if item.isInPhotos {
+                if model.library.canFavorite(item) {
                     Button {
                         model.toggleFavorite(item)
                     } label: {
                         Label("Favorite", systemImage: item.isFavorite ? "heart.fill" : "heart")
                     }
-                    .help(item.isFavorite ? "Remove from Favorites" : "Favorite. It shows in Photos too.")
+                    .help(item.isFavorite ? "Remove from Favorites" : (item.isInPhotos ? "Favorite. It shows in Photos too." : "Favorite"))
                 }
 
                 ShareLink(item: ShotFile(item: item, library: model.library), preview: SharePreview(item.kind == .video ? "Video" : "Photo")) {

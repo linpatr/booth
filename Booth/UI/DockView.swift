@@ -56,6 +56,10 @@ struct ControlRow: View {
         @Bindable var model = model
         return HStack(spacing: 10) {
             if model.isBrowsing {
+                if model.library.supportsFavorites {
+                    FavoritesOnlyButton()
+                        .transition(.blurReplace)
+                }
                 GridSizeControl()
                     .transition(.blurReplace)
             } else {

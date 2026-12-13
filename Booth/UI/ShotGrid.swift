@@ -56,7 +56,7 @@ struct ShotGrid: View {
                 .padding(.top, 2)
 
                 if !items.isEmpty {
-                    Text(Self.summary(of: items))
+                    Text(model.gridShowsFavoritesOnly ? "\(Self.summary(of: items)) in Favorites" : Self.summary(of: items))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -93,7 +93,13 @@ struct ShotGrid: View {
             }
         }
         .overlay {
-            if items.isEmpty {
+            if items.isEmpty, model.gridShowsFavoritesOnly {
+                ContentUnavailableView(
+                    "No Favorites",
+                    systemImage: "heart",
+                    description: Text("Press F on a shot, or right-click it and choose Favorite.")
+                )
+            } else if items.isEmpty {
                 ContentUnavailableView(
                     "No Shots Yet",
                     systemImage: "photo.on.rectangle.angled",
@@ -218,6 +224,25 @@ private struct GridTile: View {
         .task(id: "\(item.cacheKey)@\(Int(pixelSize.height))") {
             if let loaded = await model.library.thumbnail(for: item, size: pixelSize) { image = loaded }
         }
+    }
+}
+
+/// The heart next to the size slider: shows only the favorites in the grid, or every shot again.
+struct FavoritesOnlyButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let isOn = model.gridShowsFavoritesOnly
+        Button {
+            model.toggleFavoritesOnly()
+        } label: {
+            GlassIconLabel(symbol: isOn ? "heart.fill" : "heart", isOn: isOn)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .help(isOn ? "Showing only favorites. Click to show every shot." : "Show only favorites")
+        .accessibilityLabel("Favorites Only")
+        .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 

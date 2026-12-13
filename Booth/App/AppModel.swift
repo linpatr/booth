@@ -125,6 +125,10 @@ final class AppModel {
     /// The shot marked with a ring in the grid: the one the arrow keys have reached, or the one last looked at.
     private(set) var gridCursorID: LibraryItem.ID?
 
+    /// Whether the grid shows only the shots marked as favorites. It stays as it was left while Booth runs, as a
+    /// filter does in Photos, and starts off at each launch, so a forgotten filter never hides shots.
+    private(set) var gridShowsFavoritesOnly = false
+
     /// How tall a row of the grid aims to be, in points. The size slider and a pinch change it.
     var gridRowHeight: CGFloat {
         didSet { defaults.set(Double(gridRowHeight), forKey: Keys.gridRowHeight) }
@@ -178,7 +182,7 @@ final class AppModel {
         if isDemo {
             let folder = ProcessInfo.processInfo.environment["BOOTH_DEMO_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent("Booth Demo", isDirectory: true)
-            library = Library(defaults: defaults, folder: folder, photosAvailable: false)
+            library = Library(defaults: defaults, folder: folder, photosAvailable: false, keepsFileFavorites: true)
         } else {
             library = Library(defaults: defaults)
         }
@@ -238,14 +242,27 @@ final class AppModel {
     /// The camera's picture is on screen, and not a shot or the grid.
     var isLive: Bool { !showsGrid && !isViewing }
 
+    /// The shot ringed in the grid, if it is in the grid. One taken out of Favorites while only favorites show
+    /// is not.
     var gridCursorItem: LibraryItem? {
         guard let gridCursorID else { return nil }
-        return library.items.first { $0.id == gridCursorID }
+        return gridItems.first { $0.id == gridCursorID }
     }
 
     /// The shots in the order the grid shows them: oldest first, so the newest is at the bottom, as in Photos.
-    /// The filmstrip runs the other way, newest first.
-    var gridItems: [LibraryItem] { library.items.reversed() }
+    /// The filmstrip runs the other way, newest first. With only favorites shown, the others are left out.
+    var gridItems: [LibraryItem] {
+        let all = library.items.reversed()
+        return gridShowsFavoritesOnly ? all.filter(\.isFavorite) : Array(all)
+    }
+
+    /// The shots the arrow keys step through while a shot is open: every shot, or with a shot opened from the
+    /// grid of favorites, the favorites. The open shot stays in the list after it is taken out of Favorites, so
+    /// the arrows still go on from it.
+    private var steppingItems: [LibraryItem] {
+        guard showsGrid, gridShowsFavoritesOnly else { return library.items }
+        return library.items.filter { $0.isFavorite || $0.id == selectedID }
+    }
 
     /// The shot that Favorite, Copy, Show and Delete act on: the one being looked at, or the one marked in the grid.
     var targetItem: LibraryItem? {
@@ -323,16 +340,17 @@ final class AppModel {
             moveGridCursor(by: offset)
             return
         }
-        guard let current = selectedItem, let index = library.items.firstIndex(of: current) else {
-            if offset > 0 { select(library.items.first) }
+        let items = steppingItems
+        guard let current = selectedItem, let index = items.firstIndex(of: current) else {
+            if offset > 0 { select(items.first) }
             return
         }
         let next = index + offset
         if next < 0 {
             // Before the newest shot comes the camera. A shot opened from the grid stays where it is.
             if !showsGrid { backToCamera() }
-        } else if next < library.items.count {
-            select(library.items[next])
+        } else if next < items.count {
+            select(items[next])
         }
     }
 
@@ -355,6 +373,24 @@ final class AppModel {
                 showsGrid = true
                 selectedID = nil
             }
+        }
+        return true
+    }
+
+    /// Shows only the favorites in the grid, or every shot again. From the camera or a shot, it opens the grid
+    /// showing only favorites. Says whether it did anything.
+    @discardableResult
+    func toggleFavoritesOnly() -> Bool {
+        guard !isBusy, library.supportsFavorites else { return false }
+        guard showsGrid else {
+            gridShowsFavoritesOnly = true
+            return toggleGrid()
+        }
+        withAnimation(.smooth(duration: 0.3)) {
+            gridShowsFavoritesOnly.toggle()
+            // A new grid, which starts at the bottom like any opening. The ring stays if its shot is still shown.
+            if !gridItems.contains(where: { $0.id == gridCursorID }) { gridCursorID = nil }
+            gridOpenings += 1
         }
         return true
     }
@@ -397,10 +433,18 @@ final class AppModel {
     }
 
     func toggleFavorite(_ item: LibraryItem) {
+        // In the grid of favorites, a shot taken out leaves the grid, and the ring goes to its neighbor.
+        let shown = gridItems
+        let index = shown.firstIndex(of: item)
         Task {
             switch await library.toggleFavorite(item) {
             case true?: show("Added to Favorites", symbol: "heart.fill")
-            case false?: show("Removed from Favorites", symbol: "heart.slash.fill")
+            case false?:
+                if gridShowsFavoritesOnly, gridCursorID == item.id, !isViewing, let index {
+                    let neighbor = shown.indices.contains(index + 1) ? shown[index + 1] : (index > 0 ? shown[index - 1] : nil)
+                    gridCursorID = neighbor?.id
+                }
+                show("Removed from Favorites", symbol: "heart.slash.fill")
             case nil: show("Couldn't change that shot.", symbol: "exclamationmark.triangle.fill")
             }
         }
@@ -411,7 +455,7 @@ final class AppModel {
     @discardableResult
     func favoriteKey() -> Bool {
         guard let item = targetItem else { return false }
-        if item.isInPhotos {
+        if library.canFavorite(item) {
             toggleFavorite(item)
         } else {
             // Favorites are a Photos feature. A file in Pictures › Booth has nowhere to keep the mark.

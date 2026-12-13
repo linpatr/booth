@@ -105,6 +105,12 @@ and Space opens the ringed one. The slider at the bottom right sets how large th
 on the trackpad and Command-plus and Command-minus. With a shot ringed, the toolbar buttons, F, Command-C and Delete
 act on it.
 
+**Favorites.** The heart button next to the size slider shows only the favorites in the grid, and shows every shot
+again when clicked again. Shots › Favorites Only does the same, and from the camera it opens the grid showing only
+favorites. The arrow keys move through the favorites, and so do they in a shot opened from there. A shot taken out of
+Favorites leaves the grid at once. Favorites are kept in Photos, so a heart added in either app shows in both. The
+filter stays as it was left while Booth runs, and starts off at each launch, so a filter left on never hides shots.
+
 **Right-click.** Right-click the large picture, or any shot in the filmstrip or the grid, for Copy, Favorite, Share,
 Show in Photos and Delete. Copy (also Command-C) puts a photo on the clipboard as its file and as a picture, so it pastes
 into apps that take files, such as Finder and Messages, and into apps that only take pictures. A video is copied
@@ -154,4 +160,5 @@ open build/Booth.app --args --demo
 
 This runs Booth with a made-up moving picture and a made-up camera list. It asks for no permissions, keeps its
 settings apart, and saves to a temporary folder (or to the folder named in `BOOTH_DEMO_FOLDER`). It is for looking at
-the interface.
+the interface. Its shots are files, which have nowhere to keep a favorite mark, so the demo keeps its favorites in its
+own settings, by file name, to let Favorites be tried without Photos.
