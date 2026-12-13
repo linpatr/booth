@@ -12,18 +12,22 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         var wantsAudio = false
         /// Video uses the 16:9 movie preset. Photos use the photo preset, which gives the sharpest stills.
         var forVideo = false
+        /// Asks an iPhone for its full-size photos in photo modes (see `BoothPhoneStills`).
+        var wantsPhoneStills = false
     }
 
     enum EngineError: LocalizedError {
         case notReady
         case timedOut
         case noPhotoData
+        case refused(String)
 
         var errorDescription: String? {
             switch self {
             case .notReady: "The camera isn't ready yet."
             case .timedOut: "The camera took too long to answer."
             case .noPhotoData: "The camera returned an empty photo."
+            case .refused(let reason): "The camera refused the photo: \(reason)"
             }
         }
     }
@@ -56,13 +60,27 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var ratio: ShotRatio = .full
     private var zoom: CGFloat = 1
     private var largerStills = false
+    /// True while the camera is an iPhone and its full-size photos are turned on.
+    private var phoneStillsOn = false
+    /// What each iPhone's full-size photo turned out to be: true if it was larger than the live picture, false if
+    /// it was not or never came. Asked once per camera each time Booth runs.
+    private var phoneStillVerdicts: [String: Bool] = [:]
+    private var cameraID: String?
+    private var livePixels = 0
 
-    /// Whether the camera's own still is larger than its live picture. Only then is the still worth taking:
-    /// one the same size adds no detail, and an iPhone's comes back framed differently from the preview.
+    /// Whether the camera's own still may be larger than its live picture. Only then is the still worth taking:
+    /// one the same size adds no detail. True when the camera lists a larger still size, and for an iPhone whose
+    /// full-size photos are on, until one comes back no larger than the live picture.
     var offersLargerStills: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return largerStills
+        return largerStills || asksPhoneForFullSize
+    }
+
+    /// Read with `stateLock` held.
+    private var asksPhoneForFullSize: Bool {
+        guard phoneStillsOn, let cameraID else { return false }
+        return phoneStillVerdicts[cameraID] != false
     }
 
     // Touched only on the sample queue.
@@ -188,10 +206,27 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             let stills = sizes.map { "\($0.width)x\($0.height)" }.joined(separator: " ")
             let chosen = photoOutput.maxPhotoDimensions
             let larger = Int(chosen.width) * Int(chosen.height) > Int(video.width) * Int(video.height)
+
+            // An iPhone lists only its video sizes, but may give full-size photos when asked the old way.
+            let isPhone = (device.deviceType == .continuityCamera || device.isContinuityCamera) && device.deviceType != .deskViewCamera
+            let wantsPhone = isPhone && configuration.wantsPhoneStills && !configuration.forVideo
+            let phoneOn = BoothPhoneStills.setEnabled(wantsPhone, on: photoOutput) && wantsPhone
+
             stateLock.lock()
             largerStills = larger
+            phoneStillsOn = phoneOn
+            cameraID = device.uniqueID
+            livePixels = Int(video.width) * Int(video.height)
             stateLock.unlock()
             Log.capture.notice("session: preset \(self.session.sessionPreset.rawValue, privacy: .public), camera format \(video.width)x\(video.height), stills offered \(stills, privacy: .public), still size asked \(chosen.width)x\(chosen.height)")
+            if isPhone {
+                Log.capture.notice("phone stills: \(wantsPhone ? "wanted" : "not wanted", privacy: .public), full size \(phoneOn ? "on" : "off", privacy: .public)")
+            }
+        } else {
+            stateLock.lock()
+            phoneStillsOn = false
+            cameraID = nil
+            stateLock.unlock()
         }
     }
 
@@ -266,7 +301,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// Takes a photo at the camera's full still resolution. The data has no mirroring or effect applied.
     func capturePhoto() async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
             sessionQueue.async { [self] in
                 guard session.isRunning, photoOutput.connection(with: .video)?.isActive == true else {
                     continuation.resume(throwing: EngineError.notReady)
@@ -280,20 +315,52 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 } else {
                     settings = AVCapturePhotoSettings()
                 }
-                settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
+                stateLock.lock()
+                let asksPhone = asksPhoneForFullSize
+                let cameraID = self.cameraID
+                let livePixels = self.livePixels
+                stateLock.unlock()
+                // An iPhone is asked the old way, which `maxPhotoDimensions` would override with its video size.
+                let fullSize = asksPhone && BoothPhoneStills.ask(forHighResolution: settings)
+                if asksPhone, !fullSize, let cameraID {
+                    record(phoneStill: false, cameraID: cameraID, note: "the photo settings refused full size")
+                }
+                if !fullSize { settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions }
                 settings.photoQualityPrioritization = photoOutput.maxPhotoQualityPrioritization
 
                 let id = settings.uniqueID
                 let delegate = PhotoDelegate { [weak self] result in
                     self?.sessionQueue.async { self?.photoDelegates[id] = nil }
-                    continuation.resume(with: result)
+                    if fullSize, let cameraID {
+                        switch result {
+                        case .success(let photo):
+                            let size = "\(photo.size.width)x\(photo.size.height)"
+                            let larger = Int(photo.size.width) * Int(photo.size.height) > livePixels
+                            self?.record(phoneStill: larger, cameraID: cameraID, note: "asked for full size, got \(size)")
+                        case .failure(let error):
+                            self?.record(phoneStill: false, cameraID: cameraID, note: "asked for full size, failed: \(error.localizedDescription)")
+                        }
+                    }
+                    continuation.resume(with: result.map(\.data))
                 }
                 photoDelegates[id] = delegate
-                photoOutput.capturePhoto(with: settings, delegate: delegate)
-                // A camera that never answers must not leave the shutter stuck.
-                sessionQueue.asyncAfter(deadline: .now() + 5) { delegate.finish(.failure(EngineError.timedOut)) }
+                if let reason = BoothPhoneStills.capture(with: photoOutput, settings: settings, delegate: delegate) {
+                    Log.capture.error("camera still refused: \(reason, privacy: .public)")
+                    delegate.finish(.failure(EngineError.refused(reason)))
+                    return
+                }
+                // A camera that never answers must not leave the shutter stuck. A full-size photo has further to come.
+                sessionQueue.asyncAfter(deadline: .now() + (fullSize ? 8 : 5)) { delegate.finish(.failure(EngineError.timedOut)) }
             }
         }
+    }
+
+    /// Keeps what an iPhone's full-size photo turned out to be, so a camera that gives none is not asked again.
+    private func record(phoneStill larger: Bool, cameraID: String, note: String) {
+        stateLock.lock()
+        phoneStillVerdicts[cameraID] = larger
+        stateLock.unlock()
+        Log.capture.notice("phone stills: \(note, privacy: .public), \(larger ? "larger than the live picture, will keep asking" : "no use, will not ask again until Booth restarts", privacy: .public)")
     }
 
     // MARK: Recording
@@ -348,7 +415,7 @@ extension CaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
         let framed = source.cut(to: look.ratio).zoomed(by: look.zoom)
         let plain = look.mirrored ? framed.mirroredHorizontally() : framed
         let image = look.effect.apply(to: plain)
-        hub.publish(image: image, plain: plain)
+        hub.publish(image: image, plain: plain, source: source)
 
         let size = image.extent.size
         if size != lastFrameSize || whole != lastWholeSize {
@@ -376,14 +443,19 @@ extension CaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
 
 /// Receives one photo and reports it once, whichever comes first: the photo, an error or the timeout.
 private final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var completion: ((Result<Data, Error>) -> Void)?
+    struct Photo {
+        let data: Data
+        let size: CMVideoDimensions
+    }
 
-    init(completion: @escaping (Result<Data, Error>) -> Void) {
+    private let lock = NSLock()
+    private var completion: ((Result<Photo, Error>) -> Void)?
+
+    init(completion: @escaping (Result<Photo, Error>) -> Void) {
         self.completion = completion
     }
 
-    func finish(_ result: Result<Data, Error>) {
+    func finish(_ result: Result<Photo, Error>) {
         lock.lock()
         let handler = completion
         completion = nil
@@ -397,7 +469,7 @@ private final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unc
         } else if let data = photo.fileDataRepresentation() {
             let size = photo.resolvedSettings.photoDimensions
             Log.capture.notice("camera still \(size.width)x\(size.height), \(data.count) bytes")
-            finish(.success(data))
+            finish(.success(Photo(data: data, size: size)))
         } else {
             finish(.failure(CaptureEngine.EngineError.noPhotoData))
         }

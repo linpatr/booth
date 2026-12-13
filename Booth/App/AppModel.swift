@@ -86,7 +86,10 @@ final class AppModel {
     }
 
     var highResolutionStills: Bool {
-        didSet { defaults.set(highResolutionStills, forKey: Keys.highResolution) }
+        didSet {
+            defaults.set(highResolutionStills, forKey: Keys.highResolution)
+            camera.wantsFullSizeStills = highResolutionStills
+        }
     }
 
     /// How many photos one press takes in Photo mode. More than one is a burst (see `Burst`).
@@ -197,6 +200,7 @@ final class AppModel {
         let rowHeight = CGFloat(defaults.object(forKey: Keys.gridRowHeight) as? Double ?? 150)
         gridRowHeight = min(max(rowHeight, Self.gridRowHeights.lowerBound), Self.gridRowHeights.upperBound)
         sounds.isEnabled = soundsEnabled
+        camera.wantsFullSizeStills = highResolutionStills
         camera.isVideoMode = mode == .video
         zoomTarget = camera.zoom
         // The camera's own zoom can be set outside Booth. The buttons follow it.
@@ -768,14 +772,16 @@ final class AppModel {
     /// One finished still, mirrored and with the effect, exactly as the preview showed it.
     private func takeStill() async throws -> CIImage {
         // The shot is the frame the preview is showing, so it is exactly what was seen.
-        // The camera's own still replaces it only when it is larger than the live picture, and never while
-        // Center Stage, Portrait or Studio Light is on, because the still might not carry those.
+        // The camera's own still replaces it only when it is larger than the live picture and shows the same
+        // picture, and never while Center Stage, Portrait or Studio Light is on, because the still might not
+        // carry those.
         let usesCameraStill = highResolutionStills && !isDemo && camera.engine.offersLargerStills && !camera.systemEffects.anyActive
 
         if flashEnabled {
             await flash.fire(on: NSApp.mainWindow?.screen)
-            // Frames take a moment to arrive, and the one saved must have been exposed under the flash.
-            if !usesCameraStill { await waitForFlashLitFrame() }
+            // Frames take a moment to arrive, and the one saved must have been exposed under the flash. The
+            // camera's still is compared with that frame, and replaced by it if they differ.
+            await waitForFlashLitFrame()
         }
         sounds.play(.shutter)
         withAnimation(.easeOut(duration: 0.06)) { stageFlash = true }
@@ -784,22 +790,31 @@ final class AppModel {
             withAnimation(.easeOut(duration: 0.45)) { stageFlash = false }
         }
 
-        if usesCameraStill {
+        // The frame at the press: the shot if the camera's still is not used.
+        let pressed = camera.engine.hub.snapshot()
+        if usesCameraStill, let reference = pressed.source {
             let mirrored = camera.mirrorsOutput
             let effect = camera.effect
             let ratio = camera.shotRatio
             let zoom = camera.enlargement
-            if let data = try? await camera.engine.capturePhoto() {
-                let image = await Task.detached(priority: .userInitiated) {
-                    StillProcessor.image(fromPhotoData: data, mirrored: mirrored, effect: effect, ratio: ratio, zoom: zoom)
+            let lensZoom = camera.lensZoomFactor
+            let context = camera.engine.ciContext
+            do {
+                let data = try await camera.engine.capturePhoto()
+                let still = await Task.detached(priority: .userInitiated) {
+                    StillProcessor.matchedImage(fromPhotoData: data, reference: reference, lensZoom: lensZoom, mirrored: mirrored,
+                                                effect: effect, ratio: ratio, zoom: zoom, context: context)
                 }.value
-                if let image {
-                    Log.capture.notice("shot from the camera's still, \(Int(image.extent.width))x\(Int(image.extent.height))")
+                if let image = still.image {
+                    Log.capture.notice("shot from the camera's still, \(Int(image.extent.width))x\(Int(image.extent.height)): \(still.note, privacy: .public)")
                     return image
                 }
+                Log.capture.notice("camera still not used: \(still.note, privacy: .public)")
+            } catch {
+                Log.capture.notice("camera still not used: \(error.localizedDescription, privacy: .public)")
             }
         }
-        guard let frame = camera.engine.hub.snapshot().image else { throw CaptureError.noFrame }
+        guard let frame = pressed.image ?? camera.engine.hub.snapshot().image else { throw CaptureError.noFrame }
         Log.capture.notice("shot from the preview frame, \(Int(frame.extent.width))x\(Int(frame.extent.height))")
         return frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
     }

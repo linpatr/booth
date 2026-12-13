@@ -111,6 +111,12 @@ final class CameraModel {
     /// The part of the zoom Booth does itself by enlarging the picture: all of it, unless the lenses zoom.
     var enlargement: CGFloat { usesLensZoom ? 1 : zoom }
 
+    /// How far the camera's own lens zooms its video, 1 when it does not. A camera still may be taken without it.
+    var lensZoomFactor: CGFloat {
+        guard usesLensZoom else { return 1 }
+        return ShotZoom.lensSetting(for: zoom, hasUltraWide: lensHasUltraWide).factor
+    }
+
     /// Called when the zoom was taken over from the camera, and not set here.
     @ObservationIgnored var onZoomAdopted: ((CGFloat) -> Void)?
 
@@ -127,6 +133,12 @@ final class CameraModel {
 
     var microphoneAllowed = false {
         didSet { if microphoneAllowed != oldValue { reconfigure() } }
+    }
+
+    /// Whether an iPhone is asked for its full-size photos (see `BoothPhoneStills`). Set from the
+    /// "Larger stills" setting.
+    var wantsFullSizeStills = true {
+        didSet { if wantsFullSizeStills != oldValue { reconfigure() } }
     }
 
     let engine = CaptureEngine()
@@ -474,7 +486,8 @@ final class CameraModel {
             cameraID: camera.id,
             microphoneID: microphoneID,
             wantsAudio: isVideoMode && microphoneAllowed,
-            forVideo: isVideoMode
+            forVideo: isVideoMode,
+            wantsPhoneStills: wantsFullSizeStills
         )
         engine.apply(configuration) { [weak self] error in
             guard let self else { return }

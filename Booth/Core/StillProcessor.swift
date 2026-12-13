@@ -43,8 +43,63 @@ enum StillProcessor {
     /// Decodes a captured photo, upright, then cuts it to the shape, zooms it, mirrors it and applies the
     /// effect as the preview did.
     static func image(fromPhotoData data: Data, mirrored: Bool, effect: Effect, ratio: ShotRatio = .full, zoom: CGFloat = 1) -> CIImage? {
-        guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-        var properties = uprightProperties(image.properties)
+        guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
+        return finish(image, properties: uprightProperties(image.properties), mirrored: mirrored, effect: effect, ratio: ratio, zoom: zoom)
+    }
+
+    /// A camera still used in place of the live frame, and what became of it, for the log.
+    struct MatchedStill {
+        /// The finished shot, or nil if the live frame should be used.
+        var image: CIImage?
+        var note: String
+    }
+
+    /// Decodes the camera's own still and cuts it to the part that shows what `reference`, the camera's whole
+    /// live picture at the press, showed (see `StillMatch`). Then it is finished as the preview was. The image is
+    /// nil if the still could not be read, shows something else, or would come out no larger than the live
+    /// picture: then the live frame is the better shot.
+    static func matchedImage(fromPhotoData data: Data, reference: CIImage, lensZoom: CGFloat, mirrored: Bool,
+                             effect: Effect, ratio: ShotRatio, zoom: CGFloat, context: CIContext) -> MatchedStill {
+        guard var still = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
+            return MatchedStill(image: nil, note: "the still could not be read")
+        }
+        let metadata = uprightProperties(still.properties)
+        still = still.transformed(by: CGAffineTransform(translationX: -still.extent.minX, y: -still.extent.minY))
+        let stillSize = "\(Int(still.extent.width))x\(Int(still.extent.height))"
+        guard let match = StillMatch.find(in: still, reference: reference, lensZoom: lensZoom, context: context) else {
+            return MatchedStill(image: nil, note: "still \(stillSize) could not be compared")
+        }
+        let rect = match.rect.integral.intersection(still.extent)
+        let found = "still \(stillSize), live picture found at \(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height)), score \(String(format: "%.2f", match.score))"
+        guard match.score >= StillMatch.minimumScore else {
+            return MatchedStill(image: nil, note: "\(found): too unlike the live picture")
+        }
+        let livePixels = reference.extent.width * reference.extent.height
+        guard rect.width * rect.height > livePixels * 1.1 else {
+            return MatchedStill(image: nil, note: "\(found): no larger than the live picture")
+        }
+        var piece = still.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+        // A still squeezed to another height than the video is brought back to the live picture's shape.
+        let aspect = reference.extent.width / reference.extent.height
+        var size = rect.size
+        var note = found
+        if abs(rect.width / rect.height - aspect) / aspect > 0.005 {
+            size = CGSize(width: rect.width, height: (rect.width / aspect).rounded())
+            piece = piece
+                .transformed(by: CGAffineTransform(scaleX: 1, y: size.height / rect.height))
+                .cropped(to: CGRect(origin: .zero, size: size))
+            note += ", height changed to \(Int(size.height))"
+        }
+        let properties = ShotRatio.properties(metadata, resizedTo: size)
+        let image = finish(piece, properties: properties, mirrored: mirrored, effect: effect, ratio: ratio, zoom: zoom)
+        return MatchedStill(image: image, note: note)
+    }
+
+    /// Cuts an upright still to the shape, zooms it, mirrors it and applies the effect as the preview did.
+    private static func finish(_ image: CIImage, properties: [String: Any], mirrored: Bool, effect: Effect,
+                               ratio: ShotRatio, zoom: CGFloat) -> CIImage {
+        var image = image
+        var properties = properties
         let whole = image.extent.size
         image = image.cut(to: ratio)
         if image.extent.size != whole { properties = ShotRatio.properties(properties, resizedTo: image.extent.size) }

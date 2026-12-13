@@ -122,8 +122,18 @@ A photo is the frame the preview is showing, with the same shape, zoom, mirrorin
 what you saw.
 
 An iPhone used as a Continuity Camera gives a Mac app a live picture of 1920×1080 in the format Booth uses, and
-stills of that same size. Those stills add no detail, and they come back framed differently from the preview: about
-5% more height, squeezed into the same size. So Booth does not use them.
+lists stills of that same size only. Those stills add no detail, and they come back framed differently from the
+preview: about 5% more height, squeezed into the same size. So Booth does not use them.
+
+Apple's 2022 talk on Continuity Camera says a Mac app can still get the iPhone's photos at up to 12 megapixels, by
+turning on "high resolution capture", an older switch the iPhone does not list. With "Larger stills when the camera
+has them" on, Booth turns it on for an iPhone and asks for one with every photo. A full-size photo may be framed
+differently from the video: 4:3 where the video is 16:9, without the phone's zoom, or squeezed. So Booth looks for the
+live picture in it, by comparing the two small and in grey at many sizes and positions. It saves that part of the
+photo, which has far more pixels than the video. If the photo does not come, is no larger, or does not show the
+live picture (taken through another lens, say), Booth saves the frame from the press instead. And if the first
+full-size photo is no larger than the video, Booth stops asking until it is opened again. The log says what came
+back and what was saved.
 
 Some cameras offer a still larger than their live picture. With "Larger stills when the camera has them" on in
 Settings, Booth takes that still instead and applies the same shape, zoom, mirroring and effect to it. It keeps to the preview

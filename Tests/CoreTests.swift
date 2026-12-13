@@ -772,3 +772,127 @@ final class BurstTests: XCTestCase {
         XCTAssertLessThan(Burst.length(of: Burst.choices.max() ?? 1), .seconds(4))
     }
 }
+
+final class StillMatchTests: XCTestCase {
+    private let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// A soft, uneven pattern, like a room, with large shapes and some finer detail. It is the same wherever it
+    /// is drawn: `origin` picks the part of it.
+    private func scene(width: CGFloat, height: CGFloat, origin: CGPoint = .zero) -> CIImage {
+        let random = CIFilter(name: "CIRandomGenerator")!.outputImage!
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+        let shapes = random
+            .transformed(by: CGAffineTransform(scaleX: 40, y: 40))
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 60])
+        let detail = random
+            .transformed(by: CGAffineTransform(translationX: 300, y: 300).scaledBy(x: 5, y: 5))
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 6])
+            .applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.3)])
+        let noise = detail.composited(over: shapes)
+        let rect = CGRect(origin: origin, size: CGSize(width: width, height: height))
+        return noise.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y))
+    }
+
+    /// The part of `image` in `rect`, scaled to `size`, as a camera's video would show it.
+    private func video(of image: CIImage, rect: CGRect, size: CGSize) -> CIImage {
+        image.cropped(to: rect)
+            .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            .transformed(by: CGAffineTransform(scaleX: size.width / rect.width, y: size.height / rect.height))
+    }
+
+    private func assertClose(_ a: CGRect, _ b: CGRect, within tolerance: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
+        for (x, y) in [(a.minX, b.minX), (a.minY, b.minY), (a.width, b.width), (a.height, b.height)] {
+            XCTAssertEqual(x, y, accuracy: tolerance, "\(a) vs \(b)", file: file, line: line)
+        }
+    }
+
+    func testAFourByThreeStillIsCutToTheSixteenByNineVideo() throws {
+        let still = scene(width: 2400, height: 1800)
+        let shown = CGRect(x: 0, y: 225, width: 2400, height: 1350)
+        let frame = video(of: still, rect: shown, size: CGSize(width: 960, height: 540))
+        let match = try XCTUnwrap(StillMatch.find(in: still, reference: frame, context: context))
+        XCTAssertGreaterThan(match.score, 0.95)
+        assertClose(match.rect, shown, within: 2400 * 0.03)
+    }
+
+    func testAStillTakenWithoutThePhonesZoomIsCutByTheZoom() throws {
+        let still = scene(width: 2400, height: 1800)
+        // The video is zoomed twice: the middle half of the 16:9 part.
+        let shown = CGRect(x: 600, y: 562.5, width: 1200, height: 675)
+        let frame = video(of: still, rect: shown, size: CGSize(width: 960, height: 540))
+        let match = try XCTUnwrap(StillMatch.find(in: still, reference: frame, lensZoom: 2, context: context))
+        XCTAssertGreaterThan(match.score, 0.95)
+        assertClose(match.rect, shown, within: 2400 * 0.03)
+    }
+
+    func testAVideoTrimmedOffTheMiddleIsFound() throws {
+        let still = scene(width: 2400, height: 1800)
+        // Trimmed to 90% for steadiness, and a little left of the middle and up.
+        let shown = CGRect(x: 60, y: 330, width: 2160, height: 1215)
+        let frame = video(of: still, rect: shown, size: CGSize(width: 960, height: 540))
+        let match = try XCTUnwrap(StillMatch.find(in: still, reference: frame, context: context))
+        XCTAssertGreaterThan(match.score, 0.9)
+        assertClose(match.rect, shown, within: 2400 * 0.03)
+    }
+
+    func testAStillSqueezedToAnotherHeightIsFoundAndUnsqueezed() throws {
+        // The still shows 1900 rows of the scene in 1800, as an iPhone's video-sized still did.
+        let scene = scene(width: 2400, height: 1900)
+        let squeeze = 1800.0 / 1900
+        let still = scene.transformed(by: CGAffineTransform(scaleX: 1, y: squeeze))
+        let shown = CGRect(x: 0, y: 275, width: 2400, height: 1350)
+        let frame = video(of: scene, rect: shown, size: CGSize(width: 960, height: 540))
+        let match = try XCTUnwrap(StillMatch.find(in: still, reference: frame, context: context))
+        XCTAssertGreaterThan(match.score, 0.9)
+        let expected = CGRect(x: 0, y: 275 * squeeze, width: 2400, height: 1350 * squeeze)
+        assertClose(match.rect, expected, within: 2400 * 0.015)
+
+        let encoded = try XCTUnwrap(StillProcessor.encode(still, context: context))
+        let used = StillProcessor.matchedImage(fromPhotoData: encoded.data, reference: frame, lensZoom: 1, mirrored: false,
+                                               effect: .none, ratio: .full, zoom: 1, context: context)
+        let image = try XCTUnwrap(used.image, used.note)
+        XCTAssertEqual(image.extent.width / image.extent.height, 16.0 / 9, accuracy: 0.005, used.note)
+    }
+
+    func testAStillOfSomethingElseDoesNotMatch() throws {
+        let still = scene(width: 2400, height: 1800)
+        let elsewhere = scene(width: 2400, height: 1350, origin: CGPoint(x: 9000, y: 7000))
+        let frame = video(of: elsewhere, rect: elsewhere.extent, size: CGSize(width: 960, height: 540))
+        let match = try XCTUnwrap(StillMatch.find(in: still, reference: frame, context: context))
+        XCTAssertLessThan(match.score, StillMatch.minimumScore)
+    }
+
+    func testAMatchedStillIsUsedOnlyWhenItIsLarger() throws {
+        let still = scene(width: 2400, height: 1800)
+        let encoded = try XCTUnwrap(StillProcessor.encode(still, context: context))
+        let shown = CGRect(x: 0, y: 225, width: 2400, height: 1350)
+        let small = video(of: still, rect: shown, size: CGSize(width: 960, height: 540))
+        let used = StillProcessor.matchedImage(fromPhotoData: encoded.data, reference: small, lensZoom: 1, mirrored: false,
+                                               effect: .none, ratio: .full, zoom: 1, context: context)
+        let image = try XCTUnwrap(used.image, used.note)
+        XCTAssertEqual(image.extent.width, 2400, accuracy: 2400 * 0.06)
+        XCTAssertEqual(image.extent.width / image.extent.height, 16.0 / 9, accuracy: 0.03)
+
+        // A live picture as large as the matched part: the frame is as good, so the still is not used.
+        let large = video(of: still, rect: shown, size: CGSize(width: 2400, height: 1350))
+        let unused = StillProcessor.matchedImage(fromPhotoData: encoded.data, reference: large, lensZoom: 1, mirrored: false,
+                                                 effect: .none, ratio: .full, zoom: 1, context: context)
+        XCTAssertNil(unused.image, unused.note)
+    }
+
+    func testGreyLevelsStartAtTheTopRow() throws {
+        let white = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 50, width: 80, height: 50))
+        let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 80, height: 50))
+        let picture = white.composited(over: black)
+        let grey = try XCTUnwrap(StillMatch.grey(picture, width: 8, height: 10, topFirst: StillMatch.rendersTopRowFirst(context: context), context: context))
+        XCTAssertGreaterThan(grey.level(x: 4, y: 0), 0.9)
+        XCTAssertLessThan(grey.level(x: 4, y: 9), 0.1)
+    }
+
+    func testRectanglesStayInside() {
+        let outer = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertEqual(CGRect(x: -10, y: 95, width: 20, height: 20).moved(inside: outer), CGRect(x: 0, y: 80, width: 20, height: 20))
+        XCTAssertNil(CGRect(x: 0, y: 0, width: 120, height: 20).moved(inside: outer))
+        XCTAssertEqual(CGRect.centred(aspect: 16.0 / 9, in: CGRect(x: 0, y: 0, width: 160, height: 120)), CGRect(x: 0, y: 15, width: 160, height: 90))
+    }
+}
