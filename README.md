@@ -47,8 +47,14 @@ it, and a button for the system's Video Effects panel (Portrait, Studio Light).
 **Three modes.** Photo takes one picture. Strip takes four and lays them on one sheet: a column (1 × 4), a row
 (4 × 1) or a grid (2 × 2), picked with the layout button that appears next to the timer. Video records with sound. Space or Return presses the shutter, and the keys 1, 2 and 3 pick Photo, Video and Strip.
 
+**Burst.** In Photo mode, the burst button to the left of the shape button makes one press of the shutter take 3, 5
+or 10 photos in a row, about three a second. Each photo is saved as its own shot, so you can keep the best one and
+delete the rest. A strip also takes several shots on one press, but it pauses before each and puts all four on one
+sheet. The dots at the top of the picture fill as the photos are taken. With the timer on, it counts down once,
+before the first photo. Capture › Burst has the same choices.
+
 **Timer and flash.** The timer counts down 3, 5 or 10 seconds. The screen flash turns the whole display white for
-each photo, which lights your face in a dark room.
+each photo, which lights your face in a dark room. During a burst it stays white from the first photo to the last.
 
 **Shape.** The button next to the timer shows the shape of the picture, 16:9 from an iPhone. Its menu cuts shots to
 4:3, 1:1 or 4:5 instead, and a camera that is not 16:9 is offered 16:9 as well. The cut is taken from the middle of
@@ -93,7 +99,7 @@ Shots can be dragged out of the filmstrip into other apps.
 
 **All shots.** The grid button at the top right, or the G key, swaps the camera for a grid of every shot. There
 are no albums or groups, only the shots in date order: oldest at the top, newest at the bottom, as in Photos. The
-grid opens at the bottom, and the dates on screen show as the window's title. Each shot keeps its own shape, so a strip shows whole. Click a shot to see it large; Escape goes back to the
+grid always opens at the bottom, on the newest shots, also when it is opened while a shot is being looked at. The dates on screen show as the window's title. Each shot keeps its own shape, so a strip shows whole. Click a shot to see it large; Escape goes back to the
 grid, and Escape again (or the shutter, or G) goes back to the camera. The arrow keys move a ring from shot to shot
 and Space opens the ringed one. The slider at the bottom right sets how large the shots are drawn, and so do a pinch
 on the trackpad and Command-plus and Command-minus. With a shot ringed, the toolbar buttons, F, Command-C and Delete
@@ -117,6 +123,9 @@ Some cameras offer a still larger than their live picture. With "Larger stills w
 Settings, Booth takes that still instead and applies the same shape, zoom, mirroring and effect to it. It keeps to the preview
 frame while Center Stage, Portrait or Studio Light is on, so the shot shows the effect you saw.
 
+The photos of a burst always come from the preview frames, because a camera's larger still takes too long to arrive
+to get three a second. Two photos of a burst are never the same frame.
+
 Booth logs the sizes it sees and which of the two it saved:
 
 ```bash
@@ -129,7 +138,7 @@ Booth logs the sizes it sees and which of the two it saved:
 | --- | --- |
 | `Booth/App` | The app, its menus, and `AppModel`, which runs the countdown and each kind of capture. |
 | `Booth/Camera` | `CameraModel` (which cameras exist, which is live), `CaptureEngine` (the capture session, stills, recording), `FrameSurface` (the Metal preview). |
-| `Booth/Core` | Effects, the strip layout, the shapes shots are cut to, the zoom, the layout of the grid of all shots, file naming and what Copy puts on the clipboard. No camera or UI, and covered by the tests. |
+| `Booth/Core` | Effects, the strip layout, the burst choices, the shapes shots are cut to, the zoom, the layout of the grid of all shots, file naming and what Copy puts on the clipboard. No camera or UI, and covered by the tests. |
 | `Booth/Library` | `Library`, which keeps shots in the Photos album or in the folder. |
 | `Booth/UI` | The SwiftUI views. |
 

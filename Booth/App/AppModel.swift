@@ -89,6 +89,14 @@ final class AppModel {
         didSet { defaults.set(highResolutionStills, forKey: Keys.highResolution) }
     }
 
+    /// How many photos one press takes in Photo mode. More than one is a burst (see `Burst`).
+    var burstCount: Int {
+        didSet { defaults.set(burstCount, forKey: Keys.burst) }
+    }
+
+    /// True when the next press of the shutter takes a burst.
+    var takesBurst: Bool { mode == .photo && Burst.isOn(burstCount) }
+
     var stripLayout: StripLayout {
         didSet { defaults.set(stripLayout.rawValue, forKey: Keys.stripLayout) }
     }
@@ -110,6 +118,9 @@ final class AppModel {
     /// Whether the grid of all shots has taken the place of the camera. It stays true while a shot opened
     /// from the grid is being looked at, so that Escape goes back to the grid and not to the camera.
     private(set) var showsGrid = false
+    /// Goes up by one each time the grid is opened. Each opening is a new grid, so that it starts at the bottom
+    /// even when it is opened again while the last one is still fading out.
+    private(set) var gridOpenings = 0
 
     /// The shot marked with a ring in the grid: the one the arrow keys have reached, or the one last looked at.
     private(set) var gridCursorID: LibraryItem.ID?
@@ -131,6 +142,8 @@ final class AppModel {
 
     private(set) var phase: Phase = .idle
     private(set) var stripShotsTaken = 0
+    /// How many photos of the burst under way have been taken.
+    private(set) var burstShotsTaken = 0
     private(set) var recordingStarted: Date?
     private(set) var stageFlash = false
     private(set) var toast: Toast?
@@ -148,6 +161,7 @@ final class AppModel {
         static let timer = "timerSeconds"
         static let flash = "screenFlash"
         static let highResolution = "highResolutionStills"
+        static let burst = "burstCount"
         static let stripLayout = "stripLayout"
         static let sounds = "sounds"
         static let gridRowHeight = "gridRowHeight"
@@ -173,6 +187,7 @@ final class AppModel {
         timerSeconds = defaults.object(forKey: Keys.timer) as? Int ?? 3
         flashEnabled = defaults.object(forKey: Keys.flash) as? Bool ?? true
         highResolutionStills = defaults.object(forKey: Keys.highResolution) as? Bool ?? true
+        burstCount = Burst.count(fromStored: defaults.object(forKey: Keys.burst) as? Int)
         stripLayout = StripLayout(rawValue: defaults.string(forKey: Keys.stripLayout) ?? "") ?? .strip
         soundsEnabled = defaults.object(forKey: Keys.sounds) as? Bool ?? true
         let rowHeight = CGFloat(defaults.object(forKey: Keys.gridRowHeight) as? Double ?? 150)
@@ -332,8 +347,10 @@ final class AppModel {
         } else if isViewing, showsGrid {
             closeViewer()
         } else {
-            // From a shot opened in the filmstrip, the grid opens with that shot marked.
-            gridCursorID = selectedItem?.id
+            // The grid always opens at the bottom, on the newest shots, with no shot marked. That holds when it
+            // is opened from a shot too: the shot being looked at does not decide where the grid starts.
+            gridCursorID = nil
+            gridOpenings += 1
             withAnimation(.smooth(duration: 0.3)) {
                 showsGrid = true
                 selectedID = nil
@@ -557,6 +574,7 @@ final class AppModel {
             self.flash.release()
             self.stageFlash = false
             self.stripShotsTaken = 0
+            self.burstShotsTaken = 0
             if self.phase != .recording {
                 withAnimation(.snappy) { self.phase = .idle }
             }
@@ -573,6 +591,10 @@ final class AppModel {
     }
 
     private func runPhoto() async throws {
+        if Burst.isOn(burstCount) {
+            try await runBurst(burstCount)
+            return
+        }
         try await countdown(timerSeconds)
         phase = .capturing
         let image = try await takeStill()
@@ -582,6 +604,63 @@ final class AppModel {
         }.value
         guard let encoded else { throw CaptureError.couldNotEncode }
         try await store(encoded.data, fileExtension: encoded.fileExtension, kind: .photo)
+    }
+
+    /// Takes `count` photos one after another and keeps each as its own shot.
+    private func runBurst(_ count: Int) async throws {
+        try await countdown(timerSeconds)
+        phase = .capturing
+        let hub = camera.engine.hub
+        let context = camera.engine.ciContext
+        let clock = ContinuousClock()
+
+        if flashEnabled {
+            // One steady light for the whole burst. A flash for every photo would flicker.
+            await flash.fire(on: NSApp.mainWindow?.screen)
+            await waitForFlashLitFrame()
+        }
+        // The stage blinks once, at the start. The dots and the shutter sound mark each photo after that.
+        withAnimation(.easeOut(duration: 0.06)) { stageFlash = true }
+
+        // Each photo is the frame the preview is showing, like a single photo with no larger still to wait
+        // for. It is encoded as soon as it is taken, so a burst never holds more than one frame of the camera's.
+        var photos: [(data: Data, fileExtension: String)] = []
+        var lastSequence: UInt64?
+        for index in 0..<count {
+            let started = clock.now
+            // Never the same frame twice, even from a camera slower than the burst.
+            let deadline = started + .milliseconds(250)
+            while hub.snapshot().sequence == lastSequence, clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            let snapshot = hub.snapshot()
+            guard let frame = snapshot.image else { throw CaptureError.noFrame }
+            lastSequence = snapshot.sequence
+            sounds.play(.shutter)
+            withAnimation(.snappy(duration: 0.15)) { burstShotsTaken = index + 1 }
+            if index == 0 {
+                Log.capture.notice("burst of \(count) from the preview frame, \(Int(frame.extent.width))x\(Int(frame.extent.height))")
+            }
+            let image = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
+            let encoded = await Task.detached(priority: .userInitiated) {
+                StillProcessor.encode(image, context: context)
+            }.value
+            guard let encoded else { throw CaptureError.couldNotEncode }
+            photos.append(encoded)
+            // The blink fades once the first photo is in hand, so it has been on screen for a moment.
+            if index == 0 {
+                withAnimation(.easeOut(duration: 0.45)) { stageFlash = false }
+            }
+            if index < count - 1 {
+                try await Task.sleep(until: started + Burst.interval, clock: clock)
+            }
+        }
+        flash.release()
+        withAnimation(.snappy) { phase = .finishing }
+        // Stored in the order taken, so they sit in that order among the shots.
+        for photo in photos {
+            try await store(photo.data, fileExtension: photo.fileExtension, kind: .photo)
+        }
     }
 
     private func runStrip() async throws {

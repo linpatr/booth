@@ -80,6 +80,37 @@ struct ControlRow: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
 
+                if model.mode == .photo {
+                    Menu {
+                        Picker("Burst", selection: $model.burstCount) {
+                            ForEach(Burst.choices, id: \.self) { count in
+                                Text(Burst.title(count)).tag(count)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        GlassIconLabel(symbol: "square.stack.3d.down.right.fill", isOn: Burst.isOn(model.burstCount))
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .overlay(alignment: .topTrailing) {
+                        if Burst.isOn(model.burstCount) {
+                            CornerBadge(text: "\(model.burstCount)")
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .disabled(model.isBusy)
+                    .opacity(model.isBusy ? 0.55 : 1)
+                    .help(Burst.isOn(model.burstCount)
+                        ? "Burst is on. One press takes \(model.burstCount) photos in a row, each kept as its own shot."
+                        : "Burst: take several photos in a row with one press")
+                    .accessibilityLabel("Burst")
+                    .accessibilityValue(Burst.title(model.burstCount))
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+
                 // Yellow when the shape cuts something off the camera's picture, like the other options that are on.
                 Menu {
                     Picker("Aspect Ratio", selection: Binding(get: { model.camera.ratioInForce }, set: { model.setShotRatio($0) })) {
@@ -152,6 +183,7 @@ struct ControlRow: View {
             }
         }
         .animation(.snappy, value: model.timerSeconds)
+        .animation(.snappy, value: model.burstCount)
         .animation(.snappy, value: model.mode)
         .animation(.snappy, value: model.stripLayout)
     }
@@ -193,7 +225,7 @@ struct ModePicker: View {
 
     private func help(for mode: AppModel.Mode) -> String {
         switch mode {
-        case .photo: "One photo (\(mode.key))"
+        case .photo: "A photo, or a burst of them (\(mode.key))"
         case .strip: "Four shots on one sheet (\(mode.key))"
         case .video: "A video with sound (\(mode.key))"
         }
@@ -274,7 +306,8 @@ struct ShutterButton: View {
         case .recording: return "Stop recording"
         default:
             switch model.mode {
-            case .photo: return "Take a photo (Space or Return)"
+            case .photo:
+                return model.takesBurst ? "Take \(model.burstCount) photos (Space or Return)" : "Take a photo (Space or Return)"
             case .strip: return "Take four shots (Space or Return)"
             case .video: return "Record a video (Space or Return)"
             }

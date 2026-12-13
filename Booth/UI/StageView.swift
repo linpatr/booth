@@ -135,6 +135,21 @@ private struct LiveOverlay: View {
                 }
             }
             .transition(.scale(scale: 0.8).combined(with: .opacity))
+        } else if model.takesBurst, model.phase == .capturing || model.phase == .finishing {
+            StageBadge {
+                if model.phase == .finishing {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Saving \(model.burstCount) photos")
+                } else {
+                    ForEach(0..<model.burstCount, id: \.self) { index in
+                        Circle()
+                            .fill(index < model.burstShotsTaken ? Color.white : Color.white.opacity(0.28))
+                            .frame(width: 9, height: 9)
+                    }
+                }
+            }
+            .transition(.scale(scale: 0.8).combined(with: .opacity))
         } else if model.mode == .strip, model.isBusy {
             StageBadge {
                 if model.phase == .finishing {

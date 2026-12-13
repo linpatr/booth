@@ -79,6 +79,14 @@ struct BoothCommands: Commands {
                 }
             }
 
+            // For Photo mode: how many photos one press takes.
+            Picker("Burst", selection: Binding(get: { model.burstCount }, set: { model.burstCount = $0 })) {
+                ForEach(Burst.choices, id: \.self) { count in
+                    Text(Burst.title(count)).tag(count)
+                }
+            }
+            .disabled(model.isBusy)
+
             Picker("Strip Layout", selection: Binding(get: { model.stripLayout }, set: { model.stripLayout = $0 })) {
                 ForEach(StripLayout.allCases) { layout in
                     Text("\(layout.name)   \(layout.dimensions)").tag(layout)
@@ -203,7 +211,7 @@ struct BoothCommands: Commands {
         case .countdown: return "Cancel Countdown"
         default:
             switch model.mode {
-            case .photo: return "Take Photo"
+            case .photo: return model.takesBurst ? "Take \(model.burstCount) Photos" : "Take Photo"
             case .strip: return "Take Four Shots"
             case .video: return "Record Video"
             }

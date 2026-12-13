@@ -736,3 +736,39 @@ final class LensZoomTests: XCTestCase {
         XCTAssertEqual(ShotZoom.zoom(for: .init(ultraWide: false, factor: 1)), 1)
     }
 }
+
+final class BurstTests: XCTestCase {
+    func testTheChoicesStartAtOnePhoto() {
+        XCTAssertEqual(Burst.choices.first, 1)
+        XCTAssertEqual(Burst.choices, Burst.choices.sorted())
+        XCTAssertEqual(Set(Burst.choices).count, Burst.choices.count)
+        XCTAssertFalse(Burst.isOn(1))
+        XCTAssertTrue(Burst.choices.dropFirst().allSatisfy(Burst.isOn))
+    }
+
+    func testAStoredValueThatIsNotAChoiceIsOnePhoto() {
+        XCTAssertEqual(Burst.count(fromStored: nil), 1)
+        XCTAssertEqual(Burst.count(fromStored: 0), 1)
+        XCTAssertEqual(Burst.count(fromStored: -3), 1)
+        XCTAssertEqual(Burst.count(fromStored: 4), 1)
+        XCTAssertEqual(Burst.count(fromStored: 500), 1)
+        for choice in Burst.choices {
+            XCTAssertEqual(Burst.count(fromStored: choice), choice)
+        }
+    }
+
+    func testTitles() {
+        XCTAssertEqual(Burst.title(1), "Off")
+        XCTAssertEqual(Burst.title(0), "Off")
+        XCTAssertEqual(Burst.title(5), "5 Photos")
+        XCTAssertEqual(Burst.title(10), "10 Photos")
+    }
+
+    func testTheLengthCountsTheGapsBetweenPhotos() {
+        XCTAssertEqual(Burst.length(of: 1), .zero)
+        XCTAssertEqual(Burst.length(of: 0), .zero)
+        XCTAssertEqual(Burst.length(of: 3), Burst.interval * 2)
+        // The longest burst is over in a few seconds.
+        XCTAssertLessThan(Burst.length(of: Burst.choices.max() ?? 1), .seconds(4))
+    }
+}

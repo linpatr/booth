@@ -14,6 +14,9 @@ struct ShotGrid: View {
     /// Whether the grid has been laid out yet. Its width is not known until it is on screen.
     @State private var isLaidOut = false
 
+    /// Names the end of the grid, under the last row, so the grid can be scrolled to it.
+    private static let endID = "end of the grid"
+
     /// One row of the grid, with the shots in it.
     private struct ShotRow: Identifiable {
         /// The first shot's name. Rows are told apart by it when the grid scrolls to one.
@@ -60,12 +63,16 @@ struct ShotGrid: View {
                         .padding(.top, 18)
                         .padding(.bottom, 10)
                 }
+
+                Color.clear
+                    .frame(height: 0)
+                    .id(Self.endID)
             }
             // The shutter and its row float over the bottom of the grid. This keeps the last shots clear of them.
             .safeAreaPadding(.bottom, Metrics.controlHeight + 28)
-            // The grid opens at the bottom, where the newest shots are. It also holds on to the bottom when its
-            // size changes: the rows are only laid out once the width is known, a moment after it first appears.
-            // A grid with too few shots to scroll still starts at the top.
+            // The grid always opens at the bottom, where the newest shots are. It also holds on to the bottom when
+            // its size changes: the rows are only laid out once the width is known, a moment after it first
+            // appears. A grid with too few shots to scroll still starts at the top.
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onScrollTargetVisibilityChange(idType: LibraryItem.ID.self, threshold: 0.3) { visible in
@@ -78,12 +85,11 @@ struct ShotGrid: View {
                 withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo(row.id) }
             }
             .onChange(of: rows.isEmpty, initial: true) { _, isEmpty in
-                // Opened from a shot in the filmstrip, the grid starts where that shot is. This waits for
-                // the first layout, because before it there are no rows to scroll to.
+                // Once the rows are first laid out, the grid is put at its end. The anchors above already open
+                // it there. This makes sure of it, so that the grid opens at the bottom every time.
                 guard !isEmpty, !isLaidOut else { return }
                 isLaidOut = true
-                guard let id = model.gridCursorID, let row = rows.first(where: { row in row.items.contains { $0.id == id } }) else { return }
-                Task { @MainActor in proxy.scrollTo(row.id, anchor: .center) }
+                Task { @MainActor in proxy.scrollTo(Self.endID, anchor: .bottom) }
             }
         }
         .overlay {

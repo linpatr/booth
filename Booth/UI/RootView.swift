@@ -14,6 +14,7 @@ struct RootView: View {
             if model.showsGrid {
                 // The grid stays in place under a shot opened from it, so coming back finds it where it was.
                 ShotGrid()
+                    .id(model.gridOpenings)
                     .opacity(model.isViewing ? 0 : 1)
                     .allowsHitTesting(!model.isViewing)
                     .accessibilityHidden(model.isViewing)
