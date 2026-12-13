@@ -25,16 +25,26 @@ enum Metrics {
     }
 }
 
-/// A round glass button holding one symbol.
+/// A round glass button holding one symbol, with an optional count on its corner.
 struct GlassIconLabel: View {
     let symbol: String
     var isOn = false
+    /// A count shown on the top right corner, such as the seconds of the timer. Nil shows none.
+    var badge: String?
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 17, weight: .medium))
             .foregroundStyle(isOn ? Color.yellow : Color.primary)
             .frame(width: Metrics.iconButton, height: Metrics.iconButton)
+            // The badge is part of the button's content, which is drawn over its glass. Laid over the button
+            // from outside, it would be drawn under the glass, as the glass container lifts all glass above it.
+            .overlay(alignment: .topTrailing) {
+                if let badge {
+                    CornerBadge(text: badge)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
             .contentShape(.circle)
             .glassEffect(isOn ? .regular.tint(.yellow.opacity(0.18)).interactive() : .regular.interactive(), in: .circle)
     }
