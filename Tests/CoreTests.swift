@@ -367,3 +367,314 @@ final class ShotGridLayoutTests: XCTestCase {
         XCTAssertEqual(ShotGridLayout.thumbnailPixelHeight(tileHeight: 900, scale: 2), 960)
     }
 }
+
+final class ShotRatioTests: XCTestCase {
+    private let context = CIContext()
+    private let iPhone = CGSize(width: 1920, height: 1080)
+    private let fourByThree = CGSize(width: 1920, height: 1440)
+
+    private func pixel(_ image: CIImage, x: CGFloat, y: CGFloat) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        context.render(image, toBitmap: &bytes, rowBytes: 4, bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                       format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        return bytes
+    }
+
+    func testCutsFromAnIPhonePicture() {
+        XCTAssertEqual(ShotRatio.full.cropRect(in: iPhone), CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        XCTAssertEqual(ShotRatio.wide.cropRect(in: iPhone), CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        XCTAssertEqual(ShotRatio.standard.cropRect(in: iPhone), CGRect(x: 240, y: 0, width: 1440, height: 1080))
+        XCTAssertEqual(ShotRatio.square.cropRect(in: iPhone), CGRect(x: 420, y: 0, width: 1080, height: 1080))
+        XCTAssertEqual(ShotRatio.upright.cropRect(in: iPhone), CGRect(x: 528, y: 0, width: 864, height: 1080))
+    }
+
+    func testCutsFromAFourByThreePicture() {
+        XCTAssertEqual(ShotRatio.wide.cropRect(in: fourByThree), CGRect(x: 0, y: 180, width: 1920, height: 1080))
+        XCTAssertEqual(ShotRatio.standard.cropRect(in: fourByThree), CGRect(x: 0, y: 0, width: 1920, height: 1440))
+        XCTAssertEqual(ShotRatio.square.cropRect(in: fourByThree), CGRect(x: 240, y: 0, width: 1440, height: 1440))
+        XCTAssertEqual(ShotRatio.upright.cropRect(in: fourByThree), CGRect(x: 384, y: 0, width: 1152, height: 1440))
+    }
+
+    func testEveryCutIsInsideCenteredEvenAndTheRightShape() {
+        let sizes = [iPhone, fourByThree, CGSize(width: 1280, height: 720), CGSize(width: 640, height: 480),
+                     CGSize(width: 1281, height: 721), CGSize(width: 1080, height: 1920), CGSize(width: 3840, height: 2160),
+                     CGSize(width: 1552, height: 1552), CGSize(width: 333, height: 1001)]
+        for size in sizes {
+            let whole = CGRect(origin: .zero, size: size)
+            for ratio in ShotRatio.standardShapes {
+                let piece = ratio.cropRect(in: size)
+                XCTAssertTrue(whole.contains(piece), "\(ratio) of \(size)")
+                guard piece != whole else { continue }
+                // One side is kept whole and the other is cut to an even length.
+                let cutLength = piece.width < size.width ? piece.width : piece.height
+                XCTAssertEqual(cutLength.truncatingRemainder(dividingBy: 2), 0, "\(ratio) of \(size)")
+                XCTAssertTrue(piece.width == size.width || piece.height == size.height, "\(ratio) of \(size)")
+                XCTAssertEqual(piece.midX, whole.midX, accuracy: 1, "\(ratio) of \(size)")
+                XCTAssertEqual(piece.midY, whole.midY, accuracy: 1, "\(ratio) of \(size)")
+                // Off by at most the one pixel the even length can cost.
+                let wanted = ratio.value!
+                let shortSide = min(piece.width, piece.height)
+                XCTAssertEqual(piece.width / piece.height, wanted, accuracy: 2 * max(wanted, 1) / shortSide, "\(ratio) of \(size)")
+            }
+        }
+    }
+
+    func testASizeNotYetKnownIsLeftAlone() {
+        for ratio in ShotRatio.allCases {
+            XCTAssertEqual(ratio.cropRect(in: .zero), .zero)
+        }
+    }
+
+    func testTheShapeTheCameraAlreadyHasIsOfferedOnce() {
+        XCTAssertEqual(ShotRatio.choices(for: iPhone), [.full, .standard, .square, .upright])
+        XCTAssertEqual(ShotRatio.choices(for: fourByThree), [.full, .wide, .square, .upright])
+        // A 3:2 camera has none of the standard shapes, so all of them cut something.
+        XCTAssertEqual(ShotRatio.choices(for: CGSize(width: 1620, height: 1080)), [.full, .wide, .standard, .square, .upright])
+        // Before the camera's size is known, everything is on offer.
+        XCTAssertEqual(ShotRatio.choices(for: .zero), [.full, .wide, .standard, .square, .upright])
+    }
+
+    func testAChoiceTheCameraAlreadyHasCountsAsTheWholePicture() {
+        XCTAssertEqual(ShotRatio.wide.resolved(for: iPhone), .full)
+        XCTAssertEqual(ShotRatio.wide.resolved(for: fourByThree), .wide)
+        XCTAssertEqual(ShotRatio.standard.resolved(for: fourByThree), .full)
+        XCTAssertEqual(ShotRatio.square.resolved(for: iPhone), .square)
+        XCTAssertEqual(ShotRatio.full.resolved(for: iPhone), .full)
+        XCTAssertEqual(ShotRatio.square.resolved(for: .zero), .square)
+        // Every resolved choice is one of the choices on offer.
+        for size in [iPhone, fourByThree, CGSize(width: 1620, height: 1080), .zero] {
+            for ratio in ShotRatio.allCases {
+                XCTAssertTrue(ShotRatio.choices(for: size).contains(ratio.resolved(for: size)), "\(ratio) for \(size)")
+            }
+        }
+    }
+
+    func testTitlesNameTheShape() {
+        XCTAssertEqual(ShotRatio.full.shortTitle(for: iPhone), "16:9")
+        XCTAssertEqual(ShotRatio.full.shortTitle(for: fourByThree), "4:3")
+        XCTAssertEqual(ShotRatio.full.shortTitle(for: CGSize(width: 1000, height: 617)), "Full")
+        XCTAssertEqual(ShotRatio.full.shortTitle(for: .zero), "Full")
+        XCTAssertEqual(ShotRatio.square.shortTitle(for: iPhone), "1:1")
+        XCTAssertEqual(ShotRatio.upright.shortTitle(for: .zero), "4:5")
+
+        XCTAssertEqual(ShotRatio.full.menuTitle(for: iPhone), "16:9   Whole Picture")
+        XCTAssertEqual(ShotRatio.full.menuTitle(for: CGSize(width: 1000, height: 617)), "Whole Picture")
+        XCTAssertEqual(ShotRatio.standard.menuTitle(for: iPhone), "4:3   Standard")
+        XCTAssertEqual(ShotRatio.upright.menuTitle(for: iPhone), "4:5   Upright")
+        // A camera that is a few pixels off a standard shape still gets its name.
+        XCTAssertEqual(ShotRatio.numbers(of: CGSize(width: 1920, height: 1088)), "16:9")
+    }
+
+    func testCuttingAPictureKeepsItsMiddle() {
+        // Blue at the sides and red in the middle 1080 pixels, which is exactly what a square cut keeps.
+        let whole = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let middle = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 420, y: 0, width: 1080, height: 1080))
+        let picture = middle.composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: whole))
+        // A corner that is not at zero must not move the cut.
+        let moved = picture.transformed(by: CGAffineTransform(translationX: 37, y: -12))
+
+        for source in [picture, moved] {
+            let cut = source.cut(to: .square)
+            XCTAssertEqual(cut.extent, CGRect(x: 0, y: 0, width: 1080, height: 1080))
+            for x in [0.0, 540.0, 1079.0] {
+                let color = pixel(cut, x: x, y: 540)
+                XCTAssertGreaterThan(color[0], 200, "x \(x)")
+                XCTAssertLessThan(color[2], 60, "x \(x)")
+            }
+        }
+        // The whole picture and the shape it already has come back untouched.
+        XCTAssertEqual(moved.cut(to: .full).extent, moved.extent)
+        XCTAssertEqual(moved.cut(to: .wide).extent, moved.extent)
+    }
+
+    func testEveryEffectKeepsTheShapeOfACutPicture() {
+        let picture = CIImage(color: CIColor(red: 0.4, green: 0.6, blue: 0.8)).cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        for ratio in ShotRatio.standardShapes {
+            let cut = picture.cut(to: ratio)
+            for effect in Effect.allCases {
+                XCTAssertEqual(effect.apply(to: cut).extent, cut.extent, "\(effect) on \(ratio)")
+            }
+        }
+    }
+
+    func testAStripOfEachShapeFitsTheGridWhole() {
+        // The tallest sheet is a column of four upright shots, and the widest is a row of four wide ones.
+        for ratio in ShotRatio.standardShapes {
+            let piece = ratio.cropRect(in: iPhone).size
+            for layout in StripLayout.allCases where layout != .row {
+                let sheet = StillProcessor.sheetSize(layout: layout, shotAspect: piece.width / piece.height)
+                let shape = sheet.width / sheet.height
+                XCTAssertEqual(ShotGridLayout.drawnAspectRatio(shape), shape, accuracy: 0.0001, "\(layout) of \(ratio)")
+            }
+        }
+    }
+
+    func testMetadataSizesFollowTheCut() {
+        let properties: [String: Any] = [
+            kCGImagePropertyPixelWidth as String: 4032,
+            kCGImagePropertyPixelHeight as String: 3024,
+            kCGImagePropertyExifDictionary as String: [
+                kCGImagePropertyExifPixelXDimension as String: 4032,
+                kCGImagePropertyExifPixelYDimension as String: 3024,
+                "LensModel": "Back Camera",
+            ],
+            "Other": "kept",
+        ]
+        let cut = ShotRatio.properties(properties, resizedTo: CGSize(width: 3024, height: 3024))
+        XCTAssertEqual(cut[kCGImagePropertyPixelWidth as String] as? Int, 3024)
+        XCTAssertEqual(cut[kCGImagePropertyPixelHeight as String] as? Int, 3024)
+        let exif = cut[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        XCTAssertEqual(exif?[kCGImagePropertyExifPixelXDimension as String] as? Int, 3024)
+        XCTAssertEqual(exif?[kCGImagePropertyExifPixelYDimension as String] as? Int, 3024)
+        XCTAssertEqual(exif?["LensModel"] as? String, "Back Camera")
+        XCTAssertEqual(cut["Other"] as? String, "kept")
+        // Sizes that were never recorded are not made up.
+        XCTAssertNil(ShotRatio.properties(["Other": "kept"], resizedTo: CGSize(width: 10, height: 10))[kCGImagePropertyPixelWidth as String])
+    }
+}
+
+final class ShotZoomTests: XCTestCase {
+    private let context = CIContext()
+
+    private func pixel(_ image: CIImage, x: CGFloat, y: CGFloat) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        context.render(image, toBitmap: &bytes, rowBytes: 4, bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                       format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        return bytes
+    }
+
+    /// Blue, with a red block over the middle half each way, and a small green square up and to the right of
+    /// the middle, so that a zoom can be told from a flip or a slide.
+    private func target() -> CIImage {
+        let whole = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let blue = CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: whole)
+        let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 480, y: 270, width: 960, height: 540))
+        let green = CIImage(color: CIColor(red: 0, green: 1, blue: 0)).cropped(to: CGRect(x: 1200, y: 600, width: 40, height: 40))
+        return green.composited(over: red.composited(over: blue))
+    }
+
+    private func isRed(_ color: [UInt8]) -> Bool { color[0] > 200 && color[1] < 60 && color[2] < 60 }
+    private func isBlue(_ color: [UInt8]) -> Bool { color[2] > 200 && color[0] < 60 && color[1] < 60 }
+    private func isGreen(_ color: [UInt8]) -> Bool { color[1] > 200 && color[0] < 60 && color[2] < 60 }
+
+    func testZoomStaysWithinItsRange() {
+        XCTAssertEqual(ShotZoom.clamped(0.5), 1)
+        XCTAssertEqual(ShotZoom.clamped(7), 3)
+        XCTAssertEqual(ShotZoom.clamped(.nan), 1)
+        XCTAssertEqual(ShotZoom.clamped(.infinity), 1)
+        XCTAssertEqual(ShotZoom.clamped(1.234), 1.23, accuracy: 0.0001)
+        XCTAssertEqual(ShotZoom.presets.first, ShotZoom.range.lowerBound)
+        XCTAssertEqual(ShotZoom.presets.last, ShotZoom.range.upperBound)
+        XCTAssertEqual(ShotZoom.presets, ShotZoom.presets.sorted())
+    }
+
+    func testAKeyPressGoesToTheNextStep() {
+        XCTAssertEqual(ShotZoom.stepped(1, by: 1), 1.5)
+        XCTAssertEqual(ShotZoom.stepped(1.5, by: 1), 2)
+        XCTAssertEqual(ShotZoom.stepped(2, by: 1), 3)
+        XCTAssertEqual(ShotZoom.stepped(3, by: 1), 3)
+        XCTAssertEqual(ShotZoom.stepped(3, by: -1), 2)
+        XCTAssertEqual(ShotZoom.stepped(1.5, by: -1), 1)
+        XCTAssertEqual(ShotZoom.stepped(1, by: -1), 1)
+        // From between two steps, as a pinch leaves it.
+        XCTAssertEqual(ShotZoom.stepped(1.7, by: 1), 2)
+        XCTAssertEqual(ShotZoom.stepped(1.7, by: -1), 1.5)
+        XCTAssertEqual(ShotZoom.stepped(1, by: 2), 2)
+        XCTAssertEqual(ShotZoom.stepped(1.7, by: 0), 1.7, accuracy: 0.0001)
+    }
+
+    func testTheStepInUseIsTheHighestOneReached() {
+        XCTAssertEqual(ShotZoom.preset(holding: 1), 1)
+        XCTAssertEqual(ShotZoom.preset(holding: 1.49), 1)
+        XCTAssertEqual(ShotZoom.preset(holding: 1.5), 1.5)
+        XCTAssertEqual(ShotZoom.preset(holding: 1.7), 1.5)
+        XCTAssertEqual(ShotZoom.preset(holding: 2.9), 2)
+        XCTAssertEqual(ShotZoom.preset(holding: 3), 3)
+    }
+
+    func testLabels() {
+        XCTAssertEqual(ShotZoom.label(1), "1×")
+        XCTAssertEqual(ShotZoom.label(1.5), "1.5×")
+        XCTAssertEqual(ShotZoom.label(2.26), "2.3×")
+        XCTAssertEqual(ShotZoom.label(2.96), "3×")
+        XCTAssertEqual(ShotZoom.number(2), "2")
+        XCTAssertEqual(ShotZoom.number(1.5), "1.5")
+    }
+
+    func testThePartLeftInViewIsTheMiddle() {
+        let size = CGSize(width: 1920, height: 1080)
+        XCTAssertEqual(ShotZoom.visibleRect(in: size, zoom: 1), CGRect(origin: .zero, size: size))
+        XCTAssertEqual(ShotZoom.visibleRect(in: size, zoom: 2), CGRect(x: 480, y: 270, width: 960, height: 540))
+        XCTAssertEqual(ShotZoom.visibleRect(in: size, zoom: 3), CGRect(x: 640, y: 360, width: 640, height: 360))
+    }
+
+    func testNoZoomGivesThePictureBackUntouched() {
+        let picture = target()
+        XCTAssertTrue(picture.zoomed(by: 1) === picture)
+        XCTAssertTrue(picture.zoomed(by: 0.4) === picture)
+    }
+
+    func testZoomKeepsTheSizeAndFillsItWithTheMiddle() {
+        let picture = target()
+        // A corner that is not at zero must not change the result.
+        let moved = picture.transformed(by: CGAffineTransform(translationX: -50, y: 31))
+        for (source, dx, dy) in [(picture, 0.0, 0.0), (moved, -50.0, 31.0)] {
+            let twice = source.zoomed(by: 2)
+            XCTAssertEqual(twice.extent, source.extent)
+            // At 2× the red block, which was the middle half, fills the frame to its corners.
+            for (x, y) in [(6.0, 6.0), (1913.0, 6.0), (6.0, 1073.0), (1913.0, 1073.0), (700.0, 300.0)] {
+                XCTAssertTrue(isRed(pixel(twice, x: x + dx, y: y + dy)), "2× at \(x), \(y)")
+            }
+            // The green square moves away from the middle by the zoom, and grows: (1200...1240, 600...640)
+            // becomes (1440...1520, 660...740).
+            XCTAssertTrue(isGreen(pixel(twice, x: 1480 + dx, y: 700 + dy)))
+            XCTAssertTrue(isRed(pixel(twice, x: 1220 + dx, y: 620 + dy)))
+            XCTAssertTrue(isRed(pixel(twice, x: 1425 + dx, y: 700 + dy)))
+            XCTAssertTrue(isRed(pixel(twice, x: 1535 + dx, y: 700 + dy)))
+
+            // At 1.5× the red block's left edge moves from 480 to 240.
+            let half = source.zoomed(by: 1.5)
+            XCTAssertEqual(half.extent, source.extent)
+            XCTAssertTrue(isBlue(pixel(half, x: 225 + dx, y: 540 + dy)))
+            XCTAssertTrue(isRed(pixel(half, x: 255 + dx, y: 540 + dy)))
+        }
+    }
+
+    func testZoomLeavesNoEmptyEdge() {
+        let picture = CIImage(color: CIColor(red: 0.2, green: 0.7, blue: 0.4)).cropped(to: CGRect(x: 0, y: 0, width: 641, height: 361))
+        for zoom in [1.01, 1.5, 2.37, 3.0] {
+            let zoomed = picture.zoomed(by: zoom)
+            XCTAssertEqual(zoomed.extent, picture.extent)
+            for (x, y) in [(0.0, 0.0), (640.0, 0.0), (0.0, 360.0), (640.0, 360.0), (320.0, 0.0), (0.0, 180.0)] {
+                XCTAssertEqual(pixel(zoomed, x: x, y: y)[3], 255, "\(zoom)× at \(x), \(y)")
+            }
+        }
+    }
+
+    func testEveryEffectKeepsTheSizeOfAZoomedPicture() {
+        let picture = target().cut(to: .square).zoomed(by: 2)
+        XCTAssertEqual(picture.extent, CGRect(x: 0, y: 0, width: 1080, height: 1080))
+        for effect in Effect.allCases {
+            XCTAssertEqual(effect.apply(to: picture).extent, picture.extent, "\(effect)")
+        }
+    }
+
+    func testACameraStillIsCutAndZoomedLikeThePreview() throws {
+        let encoded = try XCTUnwrap(StillProcessor.encode(target(), context: context))
+        // No cut and no zoom: the still as the camera gave it.
+        let plain = try XCTUnwrap(StillProcessor.image(fromPhotoData: encoded.data, mirrored: false, effect: .none))
+        XCTAssertEqual(plain.extent, CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        XCTAssertTrue(isBlue(pixel(plain, x: 100, y: 100)))
+
+        // Cut square, the still is 1080 wide and starts 420 in. Zoomed twice, its middle half fills it:
+        // that is 690...1230 across in the camera's picture, all inside the red block.
+        let framed = try XCTUnwrap(StillProcessor.image(fromPhotoData: encoded.data, mirrored: false, effect: .none, ratio: .square, zoom: 2))
+        XCTAssertEqual(framed.extent, CGRect(x: 0, y: 0, width: 1080, height: 1080))
+        for (x, y) in [(8.0, 8.0), (1071.0, 8.0), (8.0, 1071.0), (1071.0, 1071.0)] {
+            XCTAssertTrue(isRed(pixel(framed, x: x, y: y)), "at \(x), \(y)")
+        }
+        // Mirrored, the green square, which was right of the middle, is left of it.
+        let mirrored = try XCTUnwrap(StillProcessor.image(fromPhotoData: encoded.data, mirrored: true, effect: .none, zoom: 2))
+        XCTAssertTrue(isGreen(pixel(mirrored, x: 1919 - 1480, y: 700)))
+    }
+}

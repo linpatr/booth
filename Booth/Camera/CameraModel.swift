@@ -29,7 +29,10 @@ final class CameraModel {
     private(set) var cameras: [CameraDevice] = []
     private(set) var microphones: [Microphone] = []
     private(set) var activeCameraID: String?
+    /// The shape of the live picture as shown, after the cut to `shotRatio`.
     private(set) var aspectRatio: CGFloat = 4.0 / 3.0
+    /// The size of the camera's whole picture, before the cut. Zero until frames arrive.
+    private(set) var sourceSize: CGSize = .zero
     private(set) var hasFrames = false
     private(set) var systemEffects = SystemEffects()
     /// Set when the chosen camera is away and another one is standing in.
@@ -70,6 +73,31 @@ final class CameraModel {
         didSet { engine.setEffect(effect) }
     }
 
+    /// The shape shots are cut to. The cut is made on every frame, so the preview shows it too.
+    var shotRatio: ShotRatio {
+        didSet {
+            guard shotRatio != oldValue else { return }
+            defaults.set(shotRatio.rawValue, forKey: Keys.shotRatio)
+            engine.setRatio(shotRatio)
+        }
+    }
+
+    /// How far the picture is zoomed in, from 1 for the whole picture to `ShotZoom.range.upperBound`.
+    /// The zoom is made on every frame, like the cut, so what is saved is what the preview shows.
+    /// It is not remembered: Booth always opens on the whole picture, so a zoom left on never surprises later.
+    var zoom: CGFloat = 1 {
+        didSet {
+            guard zoom != oldValue else { return }
+            engine.setZoom(zoom)
+        }
+    }
+
+    /// The shapes on offer for the live camera. The shape the camera already has is listed once, as the whole picture.
+    var ratioChoices: [ShotRatio] { ShotRatio.choices(for: sourceSize) }
+
+    /// Which of `ratioChoices` is in force.
+    var ratioInForce: ShotRatio { shotRatio.resolved(for: sourceSize) }
+
     /// True in video mode: the session uses the movie preset and, if allowed, the microphone.
     var isVideoMode = false {
         didSet { if isVideoMode != oldValue { reconfigure() } }
@@ -90,11 +118,17 @@ final class CameraModel {
     private var notificationTokens: [NSObjectProtocol] = []
     private var demoFeed: DemoFeed?
     private var isStarted = false
+    private var isResetting = false
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
+    private var formatObservation: NSKeyValueObservation?
+    private var rotationWatchedID: String?
 
     private enum Keys {
         static let choice = "cameraChoice"
         static let microphone = "microphoneID"
         static let mirrored = "mirrorPreview"
+        static let shotRatio = "shotRatio"
     }
 
     init(defaults: UserDefaults = .standard, isDemo: Bool = false) {
@@ -103,13 +137,16 @@ final class CameraModel {
         choice = CameraChoice(storage: defaults.string(forKey: Keys.choice))
         microphoneID = defaults.string(forKey: Keys.microphone)
         isMirrored = defaults.object(forKey: Keys.mirrored) as? Bool ?? true
+        shotRatio = ShotRatio(rawValue: defaults.string(forKey: Keys.shotRatio) ?? "") ?? .full
+        engine.setRatio(shotRatio)
 
-        engine.onFrameSize = { [weak self] size in
+        engine.onFrameSize = { [weak self] size, whole in
             guard let self, size.width > 0, size.height > 0 else { return }
             withAnimation(.smooth(duration: 0.35)) {
                 self.aspectRatio = size.width / size.height
                 self.hasFrames = true
             }
+            self.sourceSize = whole
             if self.status == .starting { self.status = .running }
         }
         engine.onProblem = { [weak self] message in
@@ -162,6 +199,48 @@ final class CameraModel {
     func restart() {
         if case .failed = status { status = .starting }
         reconfigure()
+    }
+
+    /// Lets go of the camera and takes it again, which is what quitting and reopening Booth does to it.
+    ///
+    /// An iPhone turned upright sends a closer picture, and it has been seen to keep sending that after it is
+    /// turned back on its side. Taking the camera afresh brings the wide picture back.
+    func resetCamera() {
+        guard !isDemo, isStarted, activeCameraID != nil, !isResetting else { return }
+        isResetting = true
+        hasFrames = false
+        status = .starting
+        Log.capture.notice("camera reset: letting go of the camera")
+        engine.releaseCamera { [weak self] in
+            Task { @MainActor in
+                // macOS keeps an iPhone's stream open for two seconds after its last user lets go, so that a
+                // quick return finds it still running. Waiting longer makes the phone start a new stream.
+                try? await Task.sleep(for: .milliseconds(3000))
+                guard let self else { return }
+                self.isResetting = false
+                Log.capture.notice("camera reset: taking the camera again")
+                self.reconfigure()
+            }
+        }
+    }
+
+    /// Logs how the camera says it is turned, now and whenever that changes, so the log shows whether macOS
+    /// reports an iPhone being turned upright and back.
+    private func watchRotation(ofCameraWithID id: String) {
+        guard !isDemo, id != rotationWatchedID, let device = AVCaptureDevice(uniqueID: id) else { return }
+        rotationWatchedID = id
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+        rotationCoordinator = coordinator
+        Log.capture.notice("camera turn: angle \(Int(coordinator.videoRotationAngleForHorizonLevelCapture)) at the start")
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { coordinator, _ in
+            Log.capture.notice("camera turn: angle now \(Int(coordinator.videoRotationAngleForHorizonLevelCapture))")
+        }
+        // The picture a camera sends can also change without its size changing. The log shows whether the
+        // camera switched to another of its formats when that happened.
+        formatObservation = device.observe(\.activeFormat, options: [.initial, .new]) { device, _ in
+            let size = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            Log.capture.notice("camera format: \(size.width)x\(size.height)")
+        }
     }
 
     // MARK: Picking
@@ -279,6 +358,7 @@ final class CameraModel {
             status = .starting
         }
         applyMirroring()
+        watchRotation(ofCameraWithID: camera.id)
 
         let configuration = CaptureEngine.Configuration(
             cameraID: camera.id,
@@ -312,12 +392,17 @@ final class CameraModel {
             systemEffects = SystemEffects()
             return
         }
-        systemEffects = SystemEffects(
+        let effects = SystemEffects(
             centerStageSupported: device.activeFormat.isCenterStageSupported,
             centerStage: device.isCenterStageActive,
             portrait: device.isPortraitEffectActive,
             studioLight: device.isStudioLightActive
         )
+        // Center Stage reframes the picture by itself, so the log says when it is on.
+        if effects != systemEffects {
+            Log.capture.notice("video effects: center stage \(effects.centerStage ? "on" : "off"), portrait \(effects.portrait ? "on" : "off"), studio light \(effects.studioLight ? "on" : "off")")
+        }
+        systemEffects = effects
     }
 
     // MARK: Demo

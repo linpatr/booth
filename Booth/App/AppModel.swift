@@ -125,6 +125,10 @@ final class AppModel {
     /// The grid's rows as it last laid them out, so the up and down arrows know what is above and below a shot.
     @ObservationIgnored var gridRows: [ShotGridLayout.Row] = []
 
+    /// The zoom the picture is heading for. The picture follows over a moment, so a step is a glide and not a jump.
+    private(set) var zoomTarget: CGFloat = 1
+    private var zoomTask: Task<Void, Never>?
+
     private(set) var phase: Phase = .idle
     private(set) var stripShotsTaken = 0
     private(set) var recordingStarted: Date?
@@ -175,6 +179,7 @@ final class AppModel {
         gridRowHeight = min(max(rowHeight, Self.gridRowHeights.lowerBound), Self.gridRowHeights.upperBound)
         sounds.isEnabled = soundsEnabled
         camera.isVideoMode = mode == .video
+        zoomTarget = camera.zoom
     }
 
     // MARK: Lifecycle
@@ -227,6 +232,13 @@ final class AppModel {
     }
 
     var isBusy: Bool { phase != .idle }
+
+    /// Picks the shape shots are cut to. Not while a countdown, a strip or a recording is under way: the four
+    /// shots of a strip must match, and a video keeps the shape it started with.
+    func setShotRatio(_ ratio: ShotRatio) {
+        guard !isBusy else { return }
+        camera.shotRatio = ratio
+    }
 
     func select(_ item: LibraryItem?) {
         guard !isBusy else { return }
@@ -421,6 +433,56 @@ final class AppModel {
         }
     }
 
+    /// Lets go of the camera and takes it again. Not while a shot is being taken or a video is recording.
+    func resetCamera() {
+        guard !isBusy else { return }
+        camera.resetCamera()
+    }
+
+    // MARK: Zoom
+
+    /// Whether the zoom can be changed now: the live picture is on screen and frames are coming in.
+    var canZoom: Bool { isLive && camera.hasFrames }
+
+    /// Glides the live picture to `value`. Zoom may change at any time, during a countdown or a recording too,
+    /// because it never changes the size of what is saved.
+    func zoom(to value: CGFloat) {
+        guard canZoom else { return }
+        let target = ShotZoom.clamped(value)
+        zoomTarget = target
+        zoomTask?.cancel()
+        let start = camera.zoom
+        guard start != target else { return }
+        zoomTask = Task { [weak self] in
+            let steps = 12
+            for step in 1...steps {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard let self, !Task.isCancelled else { return }
+                let progress = CGFloat(step) / CGFloat(steps)
+                let eased = progress * progress * (3 - 2 * progress)
+                // Zoom looks even when it grows by a ratio, not by an amount.
+                self.camera.zoom = step == steps ? target : ShotZoom.clamped(start * pow(target / start, eased))
+            }
+        }
+    }
+
+    /// Sets the zoom at once, with no glide. A pinch uses this, because the fingers are the glide.
+    func setZoom(_ value: CGFloat) {
+        guard canZoom else { return }
+        zoomTask?.cancel()
+        let zoom = ShotZoom.clamped(value)
+        zoomTarget = zoom
+        camera.zoom = zoom
+    }
+
+    /// One press of a zoom key: to the next step in (1) or out (-1). Says whether the key did anything here.
+    @discardableResult
+    func zoomStep(_ presses: Int) -> Bool {
+        guard canZoom else { return false }
+        zoom(to: ShotZoom.stepped(zoomTarget, by: presses))
+        return true
+    }
+
     // MARK: Shutter
 
     /// The one big button. What it does depends on what is happening.
@@ -590,9 +652,11 @@ final class AppModel {
         if usesCameraStill {
             let mirrored = camera.mirrorsOutput
             let effect = camera.effect
+            let ratio = camera.shotRatio
+            let zoom = camera.zoom
             if let data = try? await camera.engine.capturePhoto() {
                 let image = await Task.detached(priority: .userInitiated) {
-                    StillProcessor.image(fromPhotoData: data, mirrored: mirrored, effect: effect)
+                    StillProcessor.image(fromPhotoData: data, mirrored: mirrored, effect: effect, ratio: ratio, zoom: zoom)
                 }.value
                 if let image {
                     Log.capture.notice("shot from the camera's still, \(Int(image.extent.width))x\(Int(image.extent.height))")

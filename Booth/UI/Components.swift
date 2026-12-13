@@ -40,7 +40,21 @@ struct GlassIconLabel: View {
     }
 }
 
-/// A small yellow count on the corner of a glass button.
+/// A round glass button holding a few characters, such as "4:3".
+struct GlassTextLabel: View {
+    let text: String
+    var isOn = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(isOn ? Color.yellow : Color.primary)
+            .frame(width: Metrics.iconButton, height: Metrics.iconButton)
+            .contentShape(.circle)
+            .glassEffect(isOn ? .regular.tint(.yellow.opacity(0.18)).interactive() : .regular.interactive(), in: .circle)
+    }
+}
+
 /// A small drawing of a strip layout: four cells arranged the way the sheet will be.
 struct StripLayoutGlyph: View {
     let layout: StripLayout
@@ -68,6 +82,7 @@ struct StripLayoutGlyph: View {
     }
 }
 
+/// A small yellow count on the corner of a glass button.
 struct CornerBadge: View {
     let text: String
 

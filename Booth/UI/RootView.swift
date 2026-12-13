@@ -83,6 +83,18 @@ struct RootView: View {
             if key.characters.lowercased() == "f" || key.characters == "." { return model.favoriteKey() }
             // G opens the grid of all shots, and closes it.
             if key.characters.lowercased() == "g" { return model.toggleGrid() }
+            // On the live picture, = and - zoom in and out a step, and 0 goes back to the whole picture.
+            if model.canZoom {
+                switch key.characters {
+                // "+" is the plus key of a number pad. Shift and = is left alone, like every key with Shift held.
+                case "=", "+": return model.zoomStep(1)
+                case "-": return model.zoomStep(-1)
+                case "0":
+                    model.zoom(to: 1)
+                    return true
+                default: break
+                }
+            }
             // In the grid, up and down move the ring a row. Left and right are menu keys (see BoothCommands).
             if model.isBrowsing, key.code == KeyCode.upArrow || key.code == KeyCode.downArrow {
                 model.moveGridCursor(rows: key.code == KeyCode.upArrow ? -1 : 1)

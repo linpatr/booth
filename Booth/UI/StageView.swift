@@ -58,12 +58,29 @@ struct StageView: View {
     }
 }
 
-/// What is drawn over the live preview while a shot is being taken.
+/// What is drawn over the live preview: the zoom steps, and the countdown and status while a shot is being taken.
 private struct LiveOverlay: View {
     @Environment(AppModel.self) private var model
+    @State private var pinchStart: CGFloat?
 
     var body: some View {
         ZStack {
+            // A pinch on the trackpad zooms the picture, as it does in the iPhone's camera.
+            // Only over a live picture: with no picture, the card underneath has buttons that must stay reachable.
+            if model.camera.hasFrames {
+                Color.clear
+                    .contentShape(.rect)
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                let start = pinchStart ?? model.camera.zoom
+                                pinchStart = start
+                                model.setZoom(start * value.magnification)
+                            }
+                            .onEnded { _ in pinchStart = nil }
+                    )
+            }
+
             if case .countdown(let remaining) = model.phase {
                 Text("\(remaining)")
                     .font(.system(size: 190, weight: .bold, design: .rounded))
@@ -87,17 +104,23 @@ private struct LiveOverlay: View {
                 .padding(.top, 14)
         }
         .overlay(alignment: .bottom) {
-            if let notice = model.camera.standInNotice {
-                StageBadge {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.yellow)
-                    Text(notice)
-                        .lineLimit(1)
+            VStack(spacing: 10) {
+                if let notice = model.camera.standInNotice {
+                    StageBadge {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text(notice)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .padding(.bottom, 14)
-                .padding(.horizontal, 14)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                if model.camera.hasFrames {
+                    ZoomControl()
+                        .transition(.opacity)
+                }
             }
+            .padding(.bottom, 14)
         }
     }
 
@@ -135,6 +158,43 @@ private struct LiveOverlay: View {
             }
             .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
+    }
+}
+
+/// The zoom steps on the bottom edge of the live picture, as in the iPhone's camera: the step in use is
+/// yellow and shows the zoom itself, which a pinch can leave between two steps.
+private struct ZoomControl: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let zoom = model.zoomTarget
+        let current = ShotZoom.preset(holding: zoom)
+        HStack(spacing: 3) {
+            ForEach(ShotZoom.presets, id: \.self) { preset in
+                let isCurrent = preset == current
+                Button {
+                    model.zoom(to: preset)
+                } label: {
+                    Text(isCurrent ? ShotZoom.label(zoom) : ShotZoom.number(preset))
+                        .font(.system(size: isCurrent ? 12 : 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(isCurrent ? Color.yellow : Color.white)
+                        .frame(width: isCurrent ? 40 : 30, height: 28)
+                        .background(.black.opacity(isCurrent ? 0.42 : 0.24), in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Zoom \(ShotZoom.label(preset))")
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
+        .animation(.snappy(duration: 0.2), value: current)
+        .help("Zoom in on the middle of the picture. The = and - keys step in and out, and 0 shows the whole picture.")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Zoom")
+        .accessibilityValue(ShotZoom.label(zoom))
     }
 }
 

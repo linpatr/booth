@@ -85,6 +85,14 @@ struct BoothCommands: Commands {
                 }
             }
 
+            // The shape the camera already has is listed once, as the whole picture.
+            Picker("Aspect Ratio", selection: Binding(get: { model.camera.ratioInForce }, set: { model.setShotRatio($0) })) {
+                ForEach(model.camera.ratioChoices) { ratio in
+                    Text(ratio.menuTitle(for: model.camera.sourceSize)).tag(ratio)
+                }
+            }
+            .disabled(model.isBusy)
+
             Toggle("Screen Flash", isOn: Binding(get: { model.flashEnabled }, set: { model.flashEnabled = $0 }))
                 .keyboardShortcut("f", modifiers: [.command, .shift])
         }
@@ -100,6 +108,25 @@ struct BoothCommands: Commands {
 
             Toggle("Mirror", isOn: Binding(get: { model.camera.isMirrored }, set: { model.camera.isMirrored = $0 }))
                 .keyboardShortcut("m", modifiers: [.command, .shift])
+
+            // What quitting and reopening does to the camera. An iPhone that was turned upright can keep its
+            // closer picture after it is turned back, and this brings the wide one back.
+            Button("Restart Camera") { model.resetCamera() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(model.isBusy || model.isDemo)
+
+            Divider()
+
+            // =, - and 0. The window catches these keys itself when it is in front (see KeyCatcher).
+            Button("Zoom In") { model.zoomStep(1) }
+                .keyboardShortcut("=", modifiers: [])
+                .disabled(!model.canZoom || model.zoomTarget >= ShotZoom.range.upperBound)
+            Button("Zoom Out") { model.zoomStep(-1) }
+                .keyboardShortcut("-", modifiers: [])
+                .disabled(!model.canZoom || model.zoomTarget <= ShotZoom.range.lowerBound)
+            Button("Reset Zoom") { model.zoom(to: 1) }
+                .keyboardShortcut("0", modifiers: [])
+                .disabled(!model.canZoom || model.zoomTarget <= ShotZoom.range.lowerBound)
 
             Divider()
 

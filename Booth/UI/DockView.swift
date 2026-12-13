@@ -80,6 +80,30 @@ struct ControlRow: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
 
+                // Yellow when the shape cuts something off the camera's picture, like the other options that are on.
+                Menu {
+                    Picker("Aspect Ratio", selection: Binding(get: { model.camera.ratioInForce }, set: { model.setShotRatio($0) })) {
+                        ForEach(model.camera.ratioChoices) { ratio in
+                            Text(ratio.menuTitle(for: model.camera.sourceSize)).tag(ratio)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    GlassTextLabel(
+                        text: model.camera.ratioInForce.shortTitle(for: model.camera.sourceSize),
+                        isOn: model.camera.ratioInForce != .full
+                    )
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(model.isBusy)
+                .opacity(model.isBusy ? 0.55 : 1)
+                .help("The shape of your photos, strips and videos")
+                .accessibilityLabel("Aspect Ratio")
+                .accessibilityValue(model.camera.ratioInForce.menuTitle(for: model.camera.sourceSize))
+
                 Menu {
                     Picker("Timer", selection: $model.timerSeconds) {
                         ForEach(AppModel.timerChoices, id: \.self) { seconds in

@@ -25,7 +25,8 @@ enum ShotGridLayout {
     static let unknownAspectRatio: CGFloat = 16.0 / 9.0
 
     /// Shapes beyond these are drawn cropped to them, so one extreme shot cannot take a whole row or vanish.
-    static let aspectRatioLimits: ClosedRange<CGFloat> = 0.3...3.6
+    /// The lower limit lets the tallest strip through whole: a column of four 4:5 shots is 0.21.
+    static let aspectRatioLimits: ClosedRange<CGFloat> = 0.2...3.6
 
     /// The shape a shot is drawn in: its own, within the limits.
     static func drawnAspectRatio(_ aspectRatio: CGFloat?) -> CGFloat {

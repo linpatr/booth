@@ -40,10 +40,15 @@ enum StripLayout: String, CaseIterable, Identifiable, Sendable {
 enum StillProcessor {
     static let workingSpace = CGColorSpace(name: CGColorSpace.displayP3)!
 
-    /// Decodes a captured photo, upright, then mirrors it and applies the effect as the preview did.
-    static func image(fromPhotoData data: Data, mirrored: Bool, effect: Effect) -> CIImage? {
+    /// Decodes a captured photo, upright, then cuts it to the shape, zooms it, mirrors it and applies the
+    /// effect as the preview did.
+    static func image(fromPhotoData data: Data, mirrored: Bool, effect: Effect, ratio: ShotRatio = .full, zoom: CGFloat = 1) -> CIImage? {
         guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-        let properties = uprightProperties(image.properties)
+        var properties = uprightProperties(image.properties)
+        let whole = image.extent.size
+        image = image.cut(to: ratio)
+        if image.extent.size != whole { properties = ShotRatio.properties(properties, resizedTo: image.extent.size) }
+        image = image.zoomed(by: zoom)
         if mirrored { image = image.mirroredHorizontally() }
         image = effect.apply(to: image)
         // Start the extent at zero so later crops and renders can use plain sizes.

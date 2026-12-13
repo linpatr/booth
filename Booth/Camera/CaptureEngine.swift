@@ -32,8 +32,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     /// Shared by the recorder and the still processor. Core Image contexts are safe to use from any thread.
     let ciContext = CIContext(options: [.cacheIntermediates: false, .name: "Booth.output"])
 
-    /// Called on the main queue when the size of incoming frames changes.
-    var onFrameSize: (@MainActor (CGSize) -> Void)?
+    /// Called on the main queue when the size of incoming frames changes: first the size of the frames as shown,
+    /// cut to the chosen shape, then the size of the camera's whole picture.
+    var onFrameSize: (@MainActor (_ shown: CGSize, _ whole: CGSize) -> Void)?
     /// Called on the main queue when the session stops by itself, with a message to show.
     var onProblem: (@MainActor (String) -> Void)?
 
@@ -52,6 +53,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private let stateLock = NSLock()
     private var effect: Effect = .none
     private var isMirrored = true
+    private var ratio: ShotRatio = .full
+    private var zoom: CGFloat = 1
     private var largerStills = false
 
     /// Whether the camera's own still is larger than its live picture. Only then is the still worth taking:
@@ -66,6 +69,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var recorder: MovieRecorder?
     private var pendingRecordingURL: URL?
     private var lastFrameSize: CGSize = .zero
+    private var lastWholeSize: CGSize = .zero
 
     override init() {
         super.init()
@@ -95,10 +99,24 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         stateLock.unlock()
     }
 
-    private func look() -> (effect: Effect, mirrored: Bool) {
+    /// The shape every frame is cut to before anything else sees it.
+    func setRatio(_ ratio: ShotRatio) {
+        stateLock.lock()
+        self.ratio = ratio
+        stateLock.unlock()
+    }
+
+    /// How far the middle of every frame is enlarged. 1 leaves the picture as the camera gave it.
+    func setZoom(_ zoom: CGFloat) {
+        stateLock.lock()
+        self.zoom = zoom
+        stateLock.unlock()
+    }
+
+    private func look() -> (effect: Effect, mirrored: Bool, ratio: ShotRatio, zoom: CGFloat) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return (effect, isMirrored)
+        return (effect, isMirrored, ratio, zoom)
     }
 
     // MARK: Session
@@ -126,6 +144,32 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             if session.isRunning { session.stopRunning() }
         }
         hub.clear()
+    }
+
+    /// Lets go of the camera completely, as quitting does: the camera is taken out of the session and the
+    /// session stops. The next `apply` takes the camera afresh. Calls back on the main queue.
+    func releaseCamera(completion: @escaping @MainActor () -> Void) {
+        sessionQueue.async { [self] in
+            session.beginConfiguration()
+            if let old = videoInput {
+                session.removeInput(old)
+                videoInput = nil
+            }
+            session.commitConfiguration()
+            if session.isRunning { session.stopRunning() }
+            hub.clear()
+            forgetFrameSize()
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
+        }
+    }
+
+    /// Makes the next frame report its size again, even if it is the size of the last one. A camera that has
+    /// just been taken must say that its frames have started.
+    private func forgetFrameSize() {
+        sampleQueue.async { [self] in
+            lastFrameSize = .zero
+            lastWholeSize = .zero
+        }
     }
 
     private func configure(_ configuration: Configuration) throws {
@@ -160,6 +204,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 videoInput = nil
                 hub.clear()
             }
+            forgetFrameSize()
             if let id = configuration.cameraID, let device = AVCaptureDevice(uniqueID: id) {
                 let input = try AVCaptureDeviceInput(device: device)
                 guard session.canAddInput(input) else { throw EngineError.notReady }
@@ -297,16 +342,21 @@ extension CaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
     /// Takes one frame from the camera, or from the demo feed, on the sample queue.
     func ingest(_ source: CIImage, time: CMTime) {
         let look = look()
-        let plain = look.mirrored ? source.mirroredHorizontally() : source
+        // The cut and the zoom come first, so the preview, the effect thumbnails, stills and the recorder all
+        // get the same framing. Zoom enlarges the middle of the cut picture and keeps its size.
+        let whole = source.extent.size
+        let framed = source.cut(to: look.ratio).zoomed(by: look.zoom)
+        let plain = look.mirrored ? framed.mirroredHorizontally() : framed
         let image = look.effect.apply(to: plain)
         hub.publish(image: image, plain: plain)
 
         let size = image.extent.size
-        if size != lastFrameSize {
+        if size != lastFrameSize || whole != lastWholeSize {
             lastFrameSize = size
-            Log.capture.notice("live frame \(Int(size.width))x\(Int(size.height))")
+            lastWholeSize = whole
+            Log.capture.notice("live frame \(Int(size.width))x\(Int(size.height)), from the camera's \(Int(whole.width))x\(Int(whole.height))")
             let handler = onFrameSize
-            DispatchQueue.main.async { MainActor.assumeIsolated { handler?(size) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { handler?(size, whole) } }
         }
 
         if recorder == nil, let url = pendingRecordingURL {
