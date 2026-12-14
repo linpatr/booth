@@ -84,6 +84,15 @@ struct RootView: View {
             if key.characters.lowercased() == "f" || key.characters == "." { return model.favoriteKey() }
             // G opens the grid of all shots, and closes it.
             if key.characters.lowercased() == "g" { return model.toggleGrid() }
+            // C turns the photo coach on and off, and P shows a pose idea, the next one each time.
+            if key.characters.lowercased() == "c" {
+                model.coach.isOn.toggle()
+                return true
+            }
+            if key.characters.lowercased() == "p", model.coach.isOn {
+                model.coach.nextPose()
+                return true
+            }
             // On the live picture, = and - zoom in and out a step, and 0 goes back to 1×.
             if model.canZoom {
                 switch key.characters {
@@ -168,6 +177,13 @@ struct RootView: View {
             }
 
             ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Toggle(isOn: Binding(get: { model.coach.isOn }, set: { model.coach.isOn = $0 })) {
+                Label("Photo Coach", systemImage: "person.fill.viewfinder")
+            }
+            .help(model.coach.isOn ? "Turn off the photo coach (C)" : "Photo coach: tips on light, angle and framing, and pose ideas (C)")
         }
 
         ToolbarItem(placement: .primaryAction) {

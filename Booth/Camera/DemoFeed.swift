@@ -6,12 +6,18 @@ import Foundation
 /// A moving, colorful picture that stands in for a camera when Booth is launched with `--demo`.
 ///
 /// It goes through the same path as real frames, so effects, the preview, stills and recording all work on it.
+/// With `BOOTH_DEMO_IMAGE` set to a picture file, it shows that picture instead, drifting a little, so the photo
+/// coach has a face to look at. The file is read again when it changes, so pictures can be swapped while it runs.
 final class DemoFeed: @unchecked Sendable {
     private let engine: CaptureEngine
     private var timer: DispatchSourceTimer?
     private let began = Date()
     private let lock = NSLock()
     private var wide = false
+    private let stillURL = ProcessInfo.processInfo.environment["BOOTH_DEMO_IMAGE"].map { URL(fileURLWithPath: $0) }
+    private var still: CIImage?
+    private var stillDate: Date?
+    private var framesSinceCheck = 0
 
     var isWide: Bool {
         get { lock.lock(); defer { lock.unlock() }; return wide }
@@ -29,7 +35,7 @@ final class DemoFeed: @unchecked Sendable {
             guard let self else { return }
             let seconds = Date().timeIntervalSince(self.began)
             let size = self.isWide ? CGSize(width: 1920, height: 1080) : CGSize(width: 1920, height: 1440)
-            let frame = Self.frame(at: seconds, size: size)
+            let frame = self.currentStill().map { Self.filling(size, with: $0, at: seconds) } ?? Self.frame(at: seconds, size: size)
             let time = CMTime(seconds: seconds, preferredTimescale: 600)
             self.engine.onSampleQueue { self.engine.ingest(frame, time: time) }
         }
@@ -40,6 +46,38 @@ final class DemoFeed: @unchecked Sendable {
     func stop() {
         timer?.cancel()
         timer = nil
+    }
+
+    /// The picture from `BOOTH_DEMO_IMAGE`, read again about once a second if the file has changed.
+    private func currentStill() -> CIImage? {
+        guard let stillURL else { return nil }
+        framesSinceCheck += 1
+        if still == nil || framesSinceCheck >= 30 {
+            framesSinceCheck = 0
+            // A URL keeps what it has read about its file. This forgets it, so a new date is seen.
+            var url = stillURL
+            url.removeAllCachedResourceValues()
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if still == nil || date != stillDate, let image = CIImage(contentsOf: stillURL) {
+                still = image
+                stillDate = date
+            }
+        }
+        return still
+    }
+
+    /// The picture, filling the frame and drifting slowly, as a hand-held camera would.
+    private static func filling(_ size: CGSize, with image: CIImage, at t: Double) -> CIImage {
+        let extent = image.extent
+        let scale = max(size.width / extent.width, size.height / extent.height) * 1.02
+        let drift = CGPoint(x: 6 * sin(t * 0.5), y: 4 * cos(t * 0.4))
+        let x = (size.width - extent.width * scale) / 2 + drift.x
+        let y = (size.height - extent.height * scale) / 2 + drift.y
+        return image
+            .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            .transformed(by: CGAffineTransform(translationX: x, y: y))
+            .cropped(to: CGRect(origin: .zero, size: size))
     }
 
     private static func frame(at t: Double, size: CGSize) -> CIImage {

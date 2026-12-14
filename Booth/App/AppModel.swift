@@ -66,6 +66,8 @@ final class AppModel {
 
     let camera: CameraModel
     let library: Library
+    /// Tips on the light, the angle and the framing, and pose ideas (see `PhotoCoach`).
+    let coach: CoachModel
     let sounds = SoundPlayer()
     let isDemo: Bool
 
@@ -195,6 +197,7 @@ final class AppModel {
         self.defaults = defaults
 
         camera = CameraModel(defaults: defaults, isDemo: isDemo)
+        coach = CoachModel(defaults: defaults, hub: camera.engine.hub, context: camera.engine.ciContext)
         if isDemo {
             let folder = ProcessInfo.processInfo.environment["BOOTH_DEMO_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent("Booth Demo", isDirectory: true)
@@ -223,6 +226,15 @@ final class AppModel {
             guard let self, self.zoomTarget != zoom else { return }
             self.zoomTask?.cancel()
             self.zoomTarget = zoom
+        }
+        // The coach looks at the live picture, and during a countdown, so there is time to act on a tip.
+        // Not while a shot is being taken: the flash would throw off the light it reads.
+        coach.canLook = { [weak self] in
+            guard let self, self.isLive, self.camera.hasFrames else { return false }
+            switch self.phase {
+            case .idle, .countdown: return true
+            default: return false
+            }
         }
     }
 
@@ -638,6 +650,7 @@ final class AppModel {
             self.stageFlash = false
             self.stripShotsTaken = 0
             self.burstShotsTaken = 0
+            if mode == .strip { self.coach.hidePose() }
             if self.phase != .recording {
                 withAnimation(.snappy) { self.phase = .idle }
             }
@@ -734,6 +747,8 @@ final class AppModel {
         let context = camera.engine.ciContext
         var note = ShotNote(source: .videoFrames)
         for index in 0..<Self.shotsPerStrip {
+            // With the coach on, each shot gets its own pose idea, shown during its countdown.
+            coach.poseForStripShot()
             // Time to get in place for the first shot, then a short beat to change pose for each of the rest.
             try await countdown(index == 0 ? max(timerSeconds, 3) : 2)
             phase = .capturing

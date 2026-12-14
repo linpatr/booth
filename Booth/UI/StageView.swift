@@ -81,6 +81,11 @@ private struct LiveOverlay: View {
                     )
             }
 
+            if model.coach.isOn, model.camera.hasFrames, showsCoach {
+                CoachOverlay()
+                    .transition(.opacity)
+            }
+
             if case .countdown(let remaining) = model.phase {
                 Text("\(remaining)")
                     .font(.system(size: 190, weight: .bold, design: .rounded))
@@ -104,11 +109,18 @@ private struct LiveOverlay: View {
                 .padding(.top, 14)
         }
         .overlay(alignment: .topLeading) {
-            if model.showsSizes, model.camera.hasFrames, !model.isBusy {
-                SizeLabel()
-                    .padding(14)
-                    .transition(.opacity)
+            // The sizes, and under them the coach's card, which share the corner.
+            VStack(alignment: .leading, spacing: 8) {
+                if model.showsSizes, model.camera.hasFrames, !model.isBusy {
+                    SizeLabel()
+                        .transition(.opacity)
+                }
+                if model.coach.isOn, model.camera.hasFrames, showsCoach {
+                    CoachCard()
+                        .transition(.opacity)
+                }
             }
+            .padding(14)
         }
         .animation(.snappy, value: model.isBusy)
         .overlay(alignment: .bottom) {
@@ -123,12 +135,35 @@ private struct LiveOverlay: View {
                     .padding(.horizontal, 14)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                // In a strip, each shot's pose idea is shown big, by the countdown, where the eyes are.
+                if model.mode == .strip, model.isBusy, let idea = model.coach.poseIdea {
+                    StageBadge {
+                        Image(systemName: "figure.wave")
+                            .foregroundStyle(.cyan)
+                        Text(idea)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .id(idea)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                }
                 if model.camera.hasFrames {
                     ZoomControl()
                         .transition(.opacity)
                 }
             }
             .padding(.bottom, 14)
+            .animation(.smooth(duration: 0.3), value: model.coach.poseIdea)
+        }
+        .animation(.smooth(duration: 0.3), value: model.coach.isOn)
+        .animation(.smooth(duration: 0.3), value: showsCoach)
+    }
+
+    /// The coach is up while there is time to act on it: before a shot and during its countdown.
+    private var showsCoach: Bool {
+        switch model.phase {
+        case .idle, .countdown: true
+        default: false
         }
     }
 
